@@ -15,7 +15,7 @@ value. It works on the mruby VM and the mruby/c VM, on ESP32 and RP2350.
 Add this line to your PicoRuby build configuration:
 
 ```ruby
-conf.gem github: 'bash0C7/picoruby-multicore', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main'
 ```
 
 A board firmware also adds `ports/<board>/multicore.c` (`esp32` or `rp2040`) to
@@ -57,7 +57,7 @@ without one. `include/multicore.h` defines the table. It comes from one of:
   the kernel file and its methods where the build config adds this gem.
 
   ```ruby
-  conf.gem github: 'bash0C7/picoruby-multicore', branch: 'main' do |spec|
+  conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main' do |spec|
     spec.kernel '/path/to/kernel.rb', %w[Calc.fib Calc.half]
   end
   ```
@@ -67,7 +67,7 @@ without one. `include/multicore.h` defines the table. It comes from one of:
   by its name (`Multicore.run(:fib, 40)`), with its RBS type as its
   signature; two modules cannot have methods of one name. The build compiles
   the kernel with spinel for its own C compiler, through
-  [spinel-mrbgem](https://github.com/bash0C7/spinel-mrbgem) at the commit
+  [spinel-mrbgem](https://github.com/minishibakobo/spinel-mrbgem) at the commit
   `spinel/kernel.rb` pins, and needs spinel (`SPINEL` or `PATH`) at the commit
   spinel-mrbgem pins. The worker's copy of the kernel and of spinel's runtime
   keeps only `multicore_kernels` global, so a spinel-mrbgem gem of the same

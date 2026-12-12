@@ -38,7 +38,7 @@ def fetch(repo, commit, dir, submodules = {})
 end
 
 file(PICORUBY) { fetch('https://github.com/picoruby/picoruby.git', PICORUBY_COMMIT, PICORUBY, PICORUBY_SUBMODULES) }
-file(PICOTEST_PARALLEL) { fetch('https://github.com/bash0C7/picoruby-picotest-parallel.git', PICOTEST_PARALLEL_COMMIT, PICOTEST_PARALLEL) }
+file(PICOTEST_PARALLEL) { fetch('https://github.com/minishibakobo/picoruby-picotest-parallel.git', PICOTEST_PARALLEL_COMMIT, PICOTEST_PARALLEL) }
 file(SPINEL_MRBGEM) { fetch(MulticoreSpinel::REPO, MulticoreSpinel::COMMIT, SPINEL_MRBGEM) }
 file(SPINEL) do
   Rake::Task[SPINEL_MRBGEM].invoke
