@@ -7,7 +7,7 @@ MRuby::Gem::Specification.new('picoruby-multicore') do |spec|
 
   spec.require_name = 'multicore'
 
-  spec.add_dependency 'picoruby-msgpack', github: 'minishibakobo/picoruby-msgpack', checksum_hash: 'a2d3845b2a09a3994d43d1bbd03668490a797745'
+  spec.add_dependency 'picoruby-msgpack', github: 'minishibakobo/picoruby-msgpack', checksum_hash: '05f47f9e8cee9d259e2ed52cf2a703a5a462ac4b'
 
   spec.cc.include_paths << "#{dir}/include"
 
