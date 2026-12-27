@@ -9,8 +9,8 @@ BUILD = File.join(ROOT, 'build')
 EXAMPLES = File.join(ROOT, 'examples')
 PICORUBY = ['https://github.com/picoruby/picoruby.git', '09dbb9d040f47916896aae265a44b62241381e14', %w[
   mrbgems/mruby-bin-mrbc mrbgems/mruby-compiler mrbgems/picoruby-machine/lib/estalloc
-  mrbgems/picoruby-mruby/lib/mruby mrbgems/picoruby-mrubyc/lib/mrubyc
-]].freeze # 4.1.0
+  mrbgems/picoruby-mruby/lib/mruby mrbgems/picoruby-mrubyc/lib/mrubyc mrbgems/picoruby-littlefs/lib/littlefs
+]].freeze # 4.1.0. littlefs is for the boards on the mruby/c VM
 PICO_SDK = 'mrbgems/picoruby-r2p2/lib/pico-sdk'.freeze
 PICOTEST_PARALLEL = ['https://github.com/minishibakobo/picoruby-picotest-parallel.git', '78906f9824e2af95832fbb9ae1cc70794f3f5f78'].freeze
 SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div].freeze
