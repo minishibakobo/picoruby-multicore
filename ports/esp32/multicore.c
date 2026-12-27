@@ -28,6 +28,7 @@ static TaskHandle_t worker = NULL;
 static volatile bool stop_requested = false;
 static volatile bool worker_done = false;
 
+#define MC_HAS_TASKS
 #define MC_WAKE() do { if (worker != NULL) { xTaskNotifyGive(worker); } } while (0)
 #include "../../include/multicore_engine.h"
 

@@ -5,4 +5,8 @@ half(5.0) = 2.5
 greet("core") = "hi, core"
 div(7, 2) = 3
 div(7, 0) raised Multicore::KernelError: div: divided by 0
+the beat is running
+beats counted: true
+after 20 beats: raised, tick: worn out
+the beat is stopped
 running after close = false

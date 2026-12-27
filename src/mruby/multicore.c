@@ -120,6 +120,38 @@ mrb_multicore__now_ms(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, (mrb_int)(MULTICORE_now_ms() & 0x3fffffff));
 }
 
+/* _task(name, op) -> what the MULTICORE_named_* function of `op` answers */
+static mrb_value
+mrb_multicore__task(mrb_state *mrb, mrb_value self)
+{
+  const char *name;
+  mrb_int name_len, op;
+  char name_buf[MC_NAME_MAX];
+  mrb_get_args(mrb, "si", &name, &name_len, &op);
+  if (name_len >= MC_NAME_MAX) {
+    return mrb_int_value(mrb, -1);
+  }
+  memcpy(name_buf, name, (size_t)name_len);
+  name_buf[name_len] = '\0';
+  return mrb_int_value(mrb, mc_task_op(name_buf, (int)op));
+}
+
+/* _task_error(name) -> the message of what the task's last step raised, or "" */
+static mrb_value
+mrb_multicore__task_error(mrb_state *mrb, mrb_value self)
+{
+  const char *name;
+  mrb_int name_len;
+  char name_buf[MC_NAME_MAX];
+  mrb_get_args(mrb, "s", &name, &name_len);
+  if (name_len >= MC_NAME_MAX) {
+    name_len = 0;
+  }
+  memcpy(name_buf, name, (size_t)name_len);
+  name_buf[name_len] = '\0';
+  return mrb_str_new_cstr(mrb, MULTICORE_named_error(name_buf));
+}
+
 void
 mrb_picoruby_multicore_gem_init(mrb_state *mrb)
 {
@@ -137,11 +169,14 @@ mrb_picoruby_multicore_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, c, MRB_SYM(_names), mrb_multicore__names, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, c, MRB_SYM(_limits), mrb_multicore__limits, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, c, MRB_SYM(_now_ms), mrb_multicore__now_ms, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, c, MRB_SYM(_task), mrb_multicore__task, MRB_ARGS_REQ(2));
+  mrb_define_method_id(mrb, c, MRB_SYM(_task_error), mrb_multicore__task_error, MRB_ARGS_REQ(1));
 }
 
 void
 mrb_picoruby_multicore_gem_final(mrb_state *mrb)
 {
   (void)mrb;
+  MULTICORE_named_stop_all();
   MULTICORE_stop();
 }

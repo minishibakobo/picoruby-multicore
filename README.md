@@ -1,6 +1,6 @@
 # picoruby-multicore
 
-Run a computation on another core from PicoRuby, by name.
+Run a computation on another core from PicoRuby, by name, or keep a task running there.
 
 ```ruby
 Multicore.run(:fib, 40)   # => 102334155, computed on the second core
@@ -8,7 +8,8 @@ Multicore.run(:fib, 40)   # => 102334155, computed on the second core
 
 A kernel is a native function a build registers in a table. This gem hands its
 arguments to the second core, waits for the result and returns it as a Ruby
-value. It works on the mruby VM and the mruby/c VM, on ESP32 and RP2350.
+value. It works on the mruby VM and the mruby/c VM, on ESP32 and RP2350. Tasks
+that keep running are for ESP32.
 
 ## Installation
 
@@ -18,8 +19,8 @@ Add this line to your PicoRuby build configuration:
 conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main'
 ```
 
-A board firmware also adds `ports/<board>/multicore.c` (`esp32` or `rp2040`) to
-its own source list. `examples/esp32` and `examples/rp2040` are such firmwares.
+A board firmware also adds every C file of `ports/<board>/` (`esp32` or
+`rp2040`) to its own source list. `examples/esp32` and `examples/rp2040` are such firmwares.
 
 ## Usage
 
@@ -76,6 +77,65 @@ without one. `include/multicore.h` defines the table. It comes from one of:
 - **A gem written by hand**: `examples/kernels` is one; it reads and writes its
   MessagePack with `include/multicore_wire.h`.
 
+A build that only uses the C tasks below has no kernels: `spec.no_kernels` in the
+block puts in an empty table.
+
+### Tasks
+
+A kernel can keep running on its core. Name it in the build config, beside
+`spec.kernel`:
+
+```ruby
+spec.kernel '/path/to/kernel.rb', %w[Beat.beats]
+spec.task 'Beat.tick', core: 1, priority: 2, stack: 8192, psram: false
+```
+
+```ruby
+module Beat
+  @beats = 0
+
+  #: () -> Integer
+  def self.tick
+    @beats += 1
+    5
+  end
+
+  #: () -> Integer
+  def self.beats = @beats
+end
+```
+
+A task takes no argument and returns when it is to be called again:
+
+| It returns | The next call |
+|---|---|
+| `n` above 0 | after `n` milliseconds, or at a `wake` |
+| `0` | at once; a task that always does so keeps every lower priority off its core |
+| `-1` | at a `wake` |
+| `-2` | never: the task has ended |
+
+```ruby
+beat = Multicore.task(:tick).start
+Multicore.run(:beats)      # => what the task has counted: they share the module's state
+beat.wake                  # call it now
+beat.state                 # => :running, :stopped, :ended or :raised
+beat.error                 # => what it raised, a Multicore::KernelError, or nil
+beat.stack_free            # => the least stack that was ever left, in bytes
+beat.stop                  # after the call that runs; frees its memory
+```
+
+- `priority` starts at 1, where the worker of `run` is; a higher one runs first.
+  `psram: true` puts the stack in PSRAM, and such a task must not write to flash.
+- One kernel runs at a time in a build, tasks included, so a long `run` holds the
+  tasks up. A kernel that has to wait for a device holds up all the others: put
+  that part in a C task.
+- `Multicore.close` leaves the tasks running. At most 8 are started at a time.
+- On rp2040 `start` raises `Multicore::Unsupported`: core 1 has no scheduler there.
+
+**From C**, `include/multicore_task.h` starts a task over a C function with the
+same answers, wakes it, from an interrupt too, and has a lock for what tasks on
+both cores share. It needs no kernel and no VM.
+
 ### Exceptions
 
 All are under `Multicore::Error`.
@@ -85,13 +145,15 @@ All are under `Multicore::Error`.
 | `Multicore::CoreBusy` | the second core is in use by something else (on rp2040, `picoruby-psg` also uses core 1) |
 | `Multicore::NoMemory` | the worker could not allocate its memory when it started |
 | `Multicore::UnknownKernel` | the name is not in the table |
-| `Multicore::QueueFull` | every job slot is taken |
+| `Multicore::QueueFull` | every job slot is taken, or 8 tasks are started |
 | `Multicore::InputTooLarge` | the arguments do not fit the input buffer |
 | `Multicore::OutputTooLarge` | the result does not fit the output buffer |
 | `Multicore::TypeError` | an argument does not fit the kernel's signature, or a value cannot be sent |
 | `Multicore::RangeError` | an Integer does not fit the kernel or the VM |
 | `Multicore::KernelError` | the kernel raised |
-| `Multicore::Timeout` | no result within `timeout_ms` |
+| `Multicore::Timeout` | no result within `timeout_ms`, or a `close` or a task's `stop` that a kernel outlasts |
+| `Multicore::NotATask` | `Multicore.task` of a kernel without a `spec.task` |
+| `Multicore::Unsupported` | the board has no tasks |
 
 ## Build-time constants
 
@@ -103,6 +165,7 @@ Set them with `-D` where `ports/<board>/multicore.c` is compiled.
 | `MULTICORE_OUT_CAP` | 4096 | output buffer, bytes per job |
 | `MULTICORE_QUEUE_DEPTH` | 4 | job slots |
 | `MULTICORE_STACK_BYTES` | 8192 | stack of the worker |
+| `MULTICORE_MAX_TASKS` | 8 | tasks that are started at a time |
 
 ## Examples
 

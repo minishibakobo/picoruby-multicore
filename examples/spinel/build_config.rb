@@ -5,7 +5,8 @@ MRuby::Build.new("multicore-spinel-#{vm}") do |conf|
 
   conf.cc.defines << 'PICORB_PLATFORM_POSIX'
   conf.gem gemdir: File.expand_path('../..', __dir__) do |spec|
-    spec.kernel File.join(__dir__, 'kernel.rb'), %w[Calc.fib Calc.half Calc.greet Calc.div]
+    spec.kernel File.join(__dir__, 'kernel.rb'), %w[Calc.fib Calc.half Calc.greet Calc.div Beat.beats]
+    spec.task 'Beat.tick', priority: 2
   end
   conf.gem gemdir: ENV.fetch('SPINEL_VM_GEM')
 

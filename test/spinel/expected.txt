@@ -8,6 +8,7 @@ kernel blen (String) -> Integer
 kernel ignore (Integer) -> nil
 kernel slot (Integer) -> Float
 kernel count (Integer) -> Integer
+kernel tick () -> Integer
 add 1: 05
 greet 10: a9 68 69 2c 20 77 6f 72 6c 64
 half 9: cb 3f f8 00 00 00 00 00 00
@@ -28,3 +29,5 @@ extra -1
 not an array -1
 negative -1 -1
 nospace -2
+task tick core 1 priority 3 stack 6144 psram 1: 0 250
+task tick raised full

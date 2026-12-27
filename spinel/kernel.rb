@@ -28,7 +28,8 @@ module MulticoreSpinel
     raise "#{loaded} is another spinel-mrbgem than #{lib}; write this build's spinel-mrbgem gem with spinel-mrbgem #{COMMIT}"
   end
 
-  def setup(spec, kernel, entries)
+  def setup(spec, kernel, entries, tasks: {})
+    entries |= tasks.keys
     load_spinel_mrbgem(checkout(File.join(spec.build.build_dir, 'spinel-mrbgem')))
     mrbgem = SpinelMrbgem::Mrbgem
     lib = SpinelMrbgem::Spinel.new.compile(kernel, entries, name: NAME, cc: mrbgem.target_cc(spec.build))
@@ -39,7 +40,7 @@ module MulticoreSpinel
     mrbgem.generate(lib, gen)
     FileUtils.mkdir_p(tables)
     table = File.join(tables, 'multicore_kernels.c')
-    text = table(lib)
+    text = table(lib, tasks)
     File.write(table, text) unless File.file?(table) && File.read(table) == text
     [File.join(gen, 'src'), tables].each do |sources|
       spec.cc.define_rules(objdir, sources) { mrbgem.add_flags(spec.cc.clone, lib, gen).tap { _1.flags << '-fno-common' } }
@@ -64,7 +65,20 @@ module MulticoreSpinel
     end
   end
 
-  def table(lib)
+  def task(lib, entry, how)
+    args, ret = SpinelMrbgem::Glue.types(entry)
+    unless args.empty? && ret.kind == :int
+      raise "picoruby-multicore: the task #{entry.mod}.#{entry.name} is #{SpinelMrbgem::Glue.signature(entry)}; a task is () -> Integer"
+    end
+    f = "#{lib.name}_#{entry.func}"
+    <<~C
+      static const multicore_kernel_task_t #{f}_task = {
+        #{f}, #{how[:core]}, #{how[:priority]}, #{how[:stack]}, #{how[:psram] ? 'true' : 'false'}
+      };
+    C
+  end
+
+  def table(lib, tasks = {})
     names = lib.entries.map(&:name)
     twice = names.select { names.count(_1) > 1 }.uniq
     raise "picoruby-multicore looks kernels up by method name, and more than one module has #{twice.join(', ')}" unless twice.empty?
@@ -98,9 +112,11 @@ module MulticoreSpinel
         static const char *#{f}_signature(void) { return "#{SpinelMrbgem::Glue.signature(e)}"; }
       C
     end
+    residents = lib.entries.filter_map { |e| [e, tasks["#{e.mod}.#{e.name}"]] if tasks["#{e.mod}.#{e.name}"] }.to_h
+    calls += residents.map { |e, how| task(lib, e, how) }
     rows = lib.entries.map do |e|
       f = "#{lib.name}_#{e.func}"
-      "  { \"#{e.name}\", #{f}_call, #{f}_signature, #{lib.name}_init, #{lib.name}_error_message },\n"
+      "  { \"#{e.name}\", #{f}_call, #{f}_signature, #{lib.name}_init, #{lib.name}_error_message, #{residents[e] ? "&#{f}_task" : 'NULL'} },\n"
     end
     <<~C
       #include "multicore.h"
@@ -109,7 +125,7 @@ module MulticoreSpinel
 
       #{calls.join("\n")}
       const multicore_kernel_t multicore_kernels[] = {
-      #{rows.join}  { NULL, NULL, NULL, NULL, NULL }
+      #{rows.join}  { NULL, NULL, NULL, NULL, NULL, NULL }
       };
     C
   end

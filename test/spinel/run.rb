@@ -7,13 +7,19 @@ spinel_mrbgem, spinel, out = ARGV
 MulticoreSpinel.load_spinel_mrbgem(spinel_mrbgem)
 
 here = __dir__
-entries = %w[Calc.add Calc.half Calc.greet Calc.even? Calc.check Calc.nully Calc.blen Calc.ignore Calc.slot Calc.count]
+entries = %w[Calc.add Calc.half Calc.greet Calc.even? Calc.check Calc.nully Calc.blen Calc.ignore Calc.slot Calc.count Calc.tick]
 lib = SpinelMrbgem::Spinel.new(bin: spinel).compile(File.join(here, "calc.rb"), entries, name: MulticoreSpinel::NAME)
 gen = File.join(out, "gen")
 FileUtils.rm_rf(out)
 SpinelMrbgem::Mrbgem.generate(lib, gen)
 table = File.join(out, "multicore_kernels.c")
-File.write(table, MulticoreSpinel.table(lib))
+File.write(table, MulticoreSpinel.table(lib, 'Calc.tick' => { core: 1, priority: 3, stack: 6144, psram: true }))
+begin
+  MulticoreSpinel.table(lib, 'Calc.half' => { core: 1, priority: 1, stack: 8192, psram: false })
+  abort "test/spinel: a task that takes a Float got a table"
+rescue RuntimeError => e
+  abort "test/spinel: #{e.message}" unless e.message.include?("the task Calc.half is (Float) -> Float")
+end
 
 sources = Dir[File.join(gen, "src", "*.c")].reject { File.basename(_1) == "binding.c" } + [table]
 defines, includes, cflags = SpinelMrbgem::Mrbgem.compile_flags(lib, gen)

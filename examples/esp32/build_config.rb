@@ -29,6 +29,7 @@ MRuby::CrossBuild.new(ENV.fetch('BOARD_TARGET', "multicore-esp32-#{vm}")) do |co
   if (kernel = ENV['SPINEL_KERNEL'])
     conf.gem gemdir: File.expand_path('../..', __dir__) do |spec|
       spec.kernel kernel, ENV.fetch('SPINEL_ENTRIES').split(',')
+      spec.task 'Beat.tick', priority: 2, stack: 6144
     end
     conf.gem gemdir: ENV.fetch('SPINEL_VM_GEM')
   else

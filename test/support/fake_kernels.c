@@ -398,17 +398,68 @@ SIGNED_ECHO(strhash, "(untyped) -> Hash[String, Integer]")
 SIGNED_ECHO(symkeys_strvals, "(untyped) -> Hash[Symbol, String]")
 SIGNED_ECHO(poly, "(untyped) -> untyped")
 
+/* tick: a task that counts its steps in ticks() and does what mode([n]) asks: n >= -2 is what it
+ * returns, -3 raises, -4 stays in the step for 2.4 s. overlaps() counts the steps and calls of mode
+ * that ran inside one another. */
+static int32_t tick_mode = 1, ticks, inside, overlaps;
+
+static int
+tick_step(intptr_t *wait)
+{
+  if (__atomic_add_fetch(&inside, 1, __ATOMIC_SEQ_CST) != 1) overlaps++;
+  ticks++;
+  const int32_t mode = tick_mode;
+  if (mode == -4) {
+    struct timespec ts = { 2, 400000000L };
+    nanosleep(&ts, NULL);
+  }
+  *wait = mode;
+  __atomic_sub_fetch(&inside, 1, __ATOMIC_SEQ_CST);
+  return mode == -3;
+}
+
+static int32_t
+k_tick(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap)
+{
+  intptr_t wait;
+  (void)in; (void)in_len;
+  return tick_step(&wait) ? -3 : write_int(wait, out, out_cap);
+}
+
+static int32_t
+k_mode(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap)
+{
+  int32_t count, off;
+  int64_t n;
+  if (!arr_head(in, in_len, &count, &off) || count != 1) return -1;
+  if (read_int(in + off, in_len - off, &n) < 0) return -1;
+  if (__atomic_add_fetch(&inside, 1, __ATOMIC_SEQ_CST) != 1) overlaps++;
+  tick_mode = (int32_t)n;
+  ticks = 0;
+  __atomic_sub_fetch(&inside, 1, __ATOMIC_SEQ_CST);
+  return write_int(n, out, out_cap);
+}
+
+static int32_t k_ticks(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap) { (void)in; (void)in_len; return write_int(ticks, out, out_cap); }
+static int32_t k_overlaps(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap) { (void)in; (void)in_len; return write_int(overlaps, out, out_cap); }
+
+static const multicore_kernel_task_t tick_task = { tick_step, 1, 1, 4096, false };
+static const multicore_kernel_task_t odd_task = { tick_step, 1, 0, 4096, false };
+
 struct mrb_state;
 void mrb_multicore_fake_kernels_gem_init(struct mrb_state *mrb) { (void)mrb; }
 void mrb_multicore_fake_kernels_gem_final(struct mrb_state *mrb) { (void)mrb; }
 
-#define K(n) { #n, k_##n, fake_signature, fake_init, fake_error_message }
-#define KS(n) { #n, k_##n, sig_##n, fake_init, fake_error_message }
+#define K(n) { #n, k_##n, fake_signature, fake_init, fake_error_message, NULL }
+#define KS(n) { #n, k_##n, sig_##n, fake_init, fake_error_message, NULL }
 const multicore_kernel_t multicore_kernels[] = {
   K(echo), K(add), K(scale_sum), K(reverse), K(bump), K(dbl), K(f32), K(bigstr),
   K(slow), K(stamp), K(init_calls), K(live_allocs), K(boom), K(malformed), K(nospace), K(range), K(weird),
-  { "boom_silent", k_boom_silent, fake_signature, fake_init, NULL },
+  { "boom_silent", k_boom_silent, fake_signature, fake_init, NULL, NULL },
+  K(mode), K(ticks), K(overlaps),
+  { "tick", k_tick, fake_signature, fake_init, fake_error_message, &tick_task },
+  { "odd", k_tick, fake_signature, fake_init, fake_error_message, &odd_task },
   KS(sym), KS(syms), KS(symhash), KS(symvals), KS(symsym), KS(tuple), KS(optsym), KS(nested),
   KS(strs), KS(strhash), KS(symkeys_strvals), KS(poly),
-  { NULL, NULL, NULL, NULL, NULL }
+  { NULL, NULL, NULL, NULL, NULL, NULL }
 };

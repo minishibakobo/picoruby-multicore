@@ -13,7 +13,9 @@ MRuby::Gem::Specification.new('picoruby-multicore') do |spec|
 
   if build.posix?
     spec.linker.libraries << 'pthread'
-    spec.objs << "#{dir}/ports/posix/multicore.c".relative_path_from(dir).pathmap("#{build_dir}/%X.o")
+    %w[multicore multicore_task].each do |port|
+      spec.objs << "#{dir}/ports/posix/#{port}.c".relative_path_from(dir).pathmap("#{build_dir}/%X.o")
+    end
   end
 
   def spec.kernel(path, entries)
@@ -21,5 +23,18 @@ MRuby::Gem::Specification.new('picoruby-multicore') do |spec|
     @spinel_kernel = [File.expand_path(path), entries]
   end
 
-  spec.post_user_config { MulticoreSpinel.setup(self, *@spinel_kernel) if @spinel_kernel }
+  def spec.task(entry, core: 1, priority: 1, stack: 8192, psram: false)
+    (@spinel_tasks ||= {})[entry] = { core:, priority:, stack:, psram: }
+  end
+
+  def spec.no_kernels
+    @no_kernels = true
+  end
+
+  spec.post_user_config do
+    raise 'picoruby-multicore: spec.task names a method of the file that spec.kernel gives' if @spinel_tasks && !@spinel_kernel
+    raise 'picoruby-multicore: spec.no_kernels and spec.kernel exclude each other' if @no_kernels && @spinel_kernel
+    MulticoreSpinel.setup(self, *@spinel_kernel, tasks: @spinel_tasks || {}) if @spinel_kernel
+    objs << "#{dir}/spinel/no_kernels.c".relative_path_from(dir).pathmap("#{build_dir}/%X.o") if @no_kernels
+  end
 end

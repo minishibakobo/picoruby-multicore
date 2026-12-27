@@ -15,7 +15,7 @@ PICORUBY_SUBMODULES = {
   'mrbgems/mruby-compiler' => %w[lib/prism]
 }
 PICOTEST_PARALLEL_COMMIT = '4f5b9da2580d0db589ac41de9c24d3db81d532f6'
-SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div]
+SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div Beat.beats]
 
 BUILD = File.join(__dir__, 'build')
 EXAMPLES = File.join(__dir__, 'examples')
