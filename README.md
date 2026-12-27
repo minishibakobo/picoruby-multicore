@@ -12,11 +12,15 @@ value. It works on the mruby VM and the mruby/c VM, on ESP32 and RP2350.
 
 ## Installation
 
-Add this line to your PicoRuby build configuration:
+Add this line to your PicoRuby build configuration, with the commit of this
+repository to build:
 
 ```ruby
-conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main'
+conf.gem github: 'minishibakobo/picoruby-multicore', checksum_hash: '<commit>'
 ```
+
+It brings picoruby-msgpack at the commit in `mrbgem.rake`. To use another one,
+name it in the build configuration with `conf.gem`.
 
 A board firmware also adds `ports/<board>/multicore.c` (`esp32` or `rp2040`) to
 its own source list. `examples/esp32` and `examples/rp2040` are such firmwares.
@@ -57,7 +61,7 @@ without one. `include/multicore.h` defines the table. It comes from one of:
   the kernel file and its methods where the build config adds this gem.
 
   ```ruby
-  conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main' do |spec|
+  conf.gem github: 'minishibakobo/picoruby-multicore', checksum_hash: '<commit>' do |spec|
     spec.kernel '/path/to/kernel.rb', %w[Calc.fib Calc.half]
   end
   ```
@@ -129,16 +133,26 @@ read the USB serial port.
 
 ## Development
 
-The tasks need Ruby and a C compiler, and the tests also need OpenSSL; the
-32-bit tests need Linux with gcc-multilib. The spinel test and example fetch
-spinel-mrbgem at its pinned commit and build spinel at the commit spinel-mrbgem
-pins. The esp32 example needs ESP-IDF with its QEMU
+The tasks need the CRuby in `.ruby-version` and a C compiler, and the tests also
+need OpenSSL; the 32-bit tests need Linux on x86_64 with gcc-multilib. The spinel
+test and example fetch spinel-mrbgem at its pinned commit and build spinel at the
+commit spinel-mrbgem pins. The esp32 example needs ESP-IDF with its QEMU
 (`idf_tools.py install qemu-xtensa`, then `. $IDF_PATH/export.sh`); the rp2040
 example needs `arm-none-eabi-gcc` and CMake.
 
 ```sh
-rake -T    # the test and example tasks
+rake -T         # the test and example tasks
+rake test       # the tests that this machine can run, side by side
+bundle install
+rake lint       # RuboCop's Lint on the code CRuby runs
 ```
+
+[picorake](https://github.com/minishibakobo/picorake) runs the same tasks. The
+versions of PicoRuby and picotest-parallel are in `test/run.rb`, and that of
+spinel-mrbgem in `spinel/kernel.rb`. A VM is built again when the content of what
+it is made from changes: the PicoRuby commit, the build config, the gems of this
+repository, the compiler or the CRuby version. What the tasks fetch, build and
+log goes to `build/`.
 
 ## License
 
