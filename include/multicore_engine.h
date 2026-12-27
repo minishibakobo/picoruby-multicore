@@ -54,7 +54,7 @@ typedef struct {
   int32_t in_len;
   int32_t status;
   int32_t out_len;
-  uint8_t *in;   /* MULTICORE_IN_CAP bytes, its own malloc block */
+  uint8_t *in;   /* MC_IN_BYTES bytes, its own malloc block */
   uint8_t *out;  /* MULTICORE_OUT_CAP bytes, its own malloc block */
 } mc_slot_t;
 
@@ -72,11 +72,14 @@ static struct {
   int blocks_before;
 } mc_alloc_failure;
 
+/* A C kernel looks for a NUL in the byte after a String, which may end where the input does. */
+#define MC_IN_BYTES (MULTICORE_IN_CAP + 1)
+
 /* The slot array and every buffer are separate small blocks, so the largest contiguous request is
- * max(MULTICORE_IN_CAP, MULTICORE_OUT_CAP) however deep the queue is. */
+ * max(MC_IN_BYTES, MULTICORE_OUT_CAP) however deep the queue is. */
 #define MC_BLOCKS (1 + 2 * MULTICORE_QUEUE_DEPTH)
 #define MC_SLOTS_BYTES (sizeof(mc_slot_t) * MULTICORE_QUEUE_DEPTH + \
-                        (size_t)MULTICORE_QUEUE_DEPTH * (MULTICORE_IN_CAP + MULTICORE_OUT_CAP))
+                        (size_t)MULTICORE_QUEUE_DEPTH * (MC_IN_BYTES + MULTICORE_OUT_CAP))
 
 /* Only after the worker has really stopped. */
 static void
@@ -116,11 +119,11 @@ mc_alloc_slots(void)
   blocks++;
   memset(mc_slots, 0, sizeof(mc_slot_t) * MULTICORE_QUEUE_DEPTH);
   for (i = 0; i < MULTICORE_QUEUE_DEPTH; i++) {
-    mc_slots[i].in = (uint8_t *)MC_MALLOC(MULTICORE_IN_CAP);
+    mc_slots[i].in = (uint8_t *)MC_MALLOC(MC_IN_BYTES);
     if (mc_slots[i].in == NULL) {
       mc_alloc_failure.what = "input buffer";
       mc_alloc_failure.index = i;
-      mc_alloc_failure.bytes = MULTICORE_IN_CAP;
+      mc_alloc_failure.bytes = MC_IN_BYTES;
       mc_alloc_failure.blocks_before = blocks;
       mc_free_slots();
       return false;
@@ -250,6 +253,7 @@ MULTICORE_submit(const char *name, const uint8_t *in, int32_t in_len)
     return MULTICORE_E_QUEUE_FULL;
   }
   memcpy(slot->in, in, (size_t)in_len);
+  slot->in[in_len] = 0;
   slot->in_len = in_len;
   slot->kernel = k;
   MC_SET(slot->forget, 0);

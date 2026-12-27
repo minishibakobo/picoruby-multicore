@@ -73,6 +73,23 @@ without one. `include/multicore.h` defines the table. It comes from one of:
   keeps only `multicore_kernels` global, so a spinel-mrbgem gem of the same
   kernel, written by spinel-mrbgem at that commit, can give the VM its own copy
   in the same build.
+- **A C library**, or a static library of any language with a C header: name its headers and sources.
+
+  ```ruby
+  conf.gem github: 'minishibakobo/picoruby-multicore', branch: 'main' do |spec|
+    spec.c_kernel 'text', headers: ['/path/to/text.h'], sources: ['/path/to/text.c']
+  end
+  ```
+
+  Each function the headers declare is a kernel, by its name without `text_`: `Multicore.run(:words, 'a b')` calls
+  `text_words`. The arguments (`archives:`, `includes:`, `defines:`, `libs:`, `prefix:`), the types that cross and the
+  functions that are left out are those of [c-mrbgem](https://github.com/minishibakobo/c-mrbgem), which the build uses
+  at the commit `c/kernel.rb` pins. It needs `clang` to read the headers, and no spinel. `spec.c_kernel` can be given
+  several times, and beside `spec.kernel`; no two kernels may have one name.
+
+  The worker has a copy of the C of its own. A c-mrbgem gem of the same library gives the VM another, and the two share
+  no static variable: a handle that one returned means nothing to the other. The C runs on the worker's stack
+  (`MULTICORE_STACK_BYTES`), and must not use what the VM's core is using, such as a peripheral.
 - **A gem written by hand**: `examples/kernels` is one; it reads and writes its
   MessagePack with `include/multicore_wire.h`.
 
@@ -116,6 +133,11 @@ results; each example runs it and compares the output with
 | `examples/esp32` | an ESP32-S3 firmware, on QEMU |
 | `examples/rp2040` | a Raspberry Pi Pico 2 W firmware, on the board |
 
+`examples/c` runs its own `app.rb` over kernels that `spec.c_kernel` builds from `examples/c/text.c`, which the VM also
+calls through a c-mrbgem gem. `rake examples:c:posix` and `rake examples:c:esp32` run it on both VMs,
+`rake examples:c:rp2040` builds its firmware for the Pico 2 W, and `rake test:mixed:<vm>` runs it and `examples/spinel`
+over one table.
+
 `examples/spinel` runs its own `app.rb`, on PicoRuby for this machine and in
 the ESP32-S3 firmware on QEMU, and compares the output with
 `examples/spinel/expected.txt`. Its kernels come from `spec.kernel` over
@@ -132,7 +154,7 @@ read the USB serial port.
 The tasks need Ruby and a C compiler, and the tests also need OpenSSL; the
 32-bit tests need Linux with gcc-multilib. The spinel test and example fetch
 spinel-mrbgem at its pinned commit and build spinel at the commit spinel-mrbgem
-pins. The esp32 example needs ESP-IDF with its QEMU
+pins. The C test and example fetch c-mrbgem at its pinned commit and need `clang`. The esp32 example needs ESP-IDF with its QEMU
 (`idf_tools.py install qemu-xtensa`, then `. $IDF_PATH/export.sh`); the rp2040
 example needs `arm-none-eabi-gcc` and CMake.
 

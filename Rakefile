@@ -1,6 +1,6 @@
 require 'etc'
 require 'json'
-require_relative 'spinel/kernel'
+require_relative 'kernels/build'
 
 PICORUBY_COMMIT = 'd7953f109e3856b588ce7883b7ac702f63a2aec7'
 PICORUBY_SUBMODULES = {
@@ -23,13 +23,14 @@ PICORUBY = ENV.fetch('PICORUBY_DIR', File.join(BUILD, 'picoruby'))
 PICOTEST_PARALLEL = ENV.fetch('PICOTEST_PARALLEL_DIR', File.join(BUILD, 'picoruby-picotest-parallel'))
 PICO_SDK = File.join(PICORUBY, 'mrbgems/picoruby-r2p2/lib/pico-sdk')
 SPINEL_MRBGEM = ENV.fetch('SPINEL_MRBGEM_DIR', File.join(BUILD, "spinel-mrbgem-#{MulticoreSpinel::COMMIT}"))
+C_MRBGEM = ENV.fetch('C_MRBGEM_DIR', File.join(BUILD, "c-mrbgem-#{MulticoreC::COMMIT}"))
 SPINEL = File.join(ENV.fetch('SPINEL_DIR', File.join(BUILD, "spinel-for-spinel-mrbgem-#{MulticoreSpinel::COMMIT}")), 'spinel')
 VMS = { 'mruby' => 'picoruby', 'mrubyc' => 'femtoruby' }
 TEST_BUILDS = { 'picoruby' => 'picoruby', 'picoruby-int32' => 'picoruby', 'femtoruby' => 'femtoruby', 'picoruby32' => 'picoruby' }
 QEMU_TIMEOUT = 120
 
 def fetch(repo, commit, dir, submodules = {})
-  sh 'git', 'init', '-q', dir
+  sh 'git', 'init', '-q', "--object-format=#{commit.size == 64 ? 'sha256' : 'sha1'}", dir
   sh 'git', '-C', dir, 'fetch', '-q', '--depth', '1', repo, commit
   sh 'git', '-C', dir, 'checkout', '-q', 'FETCH_HEAD'
   submodules.each do |parent, paths|
@@ -40,6 +41,7 @@ end
 file(PICORUBY) { fetch('https://github.com/picoruby/picoruby.git', PICORUBY_COMMIT, PICORUBY, PICORUBY_SUBMODULES) }
 file(PICOTEST_PARALLEL) { fetch('https://github.com/minishibakobo/picoruby-picotest-parallel.git', PICOTEST_PARALLEL_COMMIT, PICOTEST_PARALLEL) }
 file(SPINEL_MRBGEM) { fetch(MulticoreSpinel::REPO, MulticoreSpinel::COMMIT, SPINEL_MRBGEM) }
+file(C_MRBGEM) { fetch(MulticoreC::REPO, MulticoreC::COMMIT, C_MRBGEM) }
 file(SPINEL) do
   Rake::Task[SPINEL_MRBGEM].invoke
   dir = File.dirname(SPINEL)
@@ -76,6 +78,18 @@ def spinel_env
   { 'SPINEL' => SPINEL, 'SPINEL_MRBGEM_DIR' => SPINEL_MRBGEM, 'SPINEL_VM_GEM' => File.join(gems, 'picoruby-calc') }
 end
 
+C_ENV = { 'SPINEL_MRBGEM_DIR' => SPINEL_MRBGEM, 'C_MRBGEM_DIR' => C_MRBGEM }
+
+def run_c_posix(label, vm, target, apps, env = {})
+  sh(C_ENV.merge(env, 'MRUBY_CONFIG' => File.join(EXAMPLES, 'c/build_config.rb'), 'PICORB_VM' => vm, 'C_TARGET' => target),
+     'rake', '-C', PICORUBY, 'all')
+  apps.each do |app|
+    output = IO.popen([File.join(PICORUBY, 'build', target, 'bin', VMS.fetch(vm)), File.join(EXAMPLES, app, 'app.rb')],
+                      err: [:child, :out], &:read)
+    check "#{label} #{app} #{vm}", output, File.join(EXAMPLES, app, 'expected.txt')
+  end
+end
+
 def run_esp32(label, out, expected)
   want = File.read(expected)
   idf = File.join(out, 'idf')
@@ -94,6 +108,17 @@ def run_esp32(label, out, expected)
   first = lines.index(want.lines.first)
   last = lines.rindex(want.lines.last)
   check label, first && last ? lines[first..last].join : uart, expected
+end
+
+def build_rp2040(label, out)
+  cmake = File.join(out, 'cmake')
+  sh 'cmake', '-S', File.join(EXAMPLES, 'rp2040'), '-B', cmake, '-D', 'PICO_BOARD=pico2_w',
+     '-D', "PICO_SDK_PATH=#{PICO_SDK}", '-D', "BOARD_OUT=#{out}"
+  sh 'cmake', '--build', cmake
+  elf = File.join(cmake, 'multicore_example.elf')
+  symbols = IO.popen(['arm-none-eabi-nm', elf], &:read)
+  abort "#{label}: the worker loop is not in RAM in #{elf}" unless symbols.match?(/^2\h{7} t worker_main$/)
+  puts "#{label}: #{File.join(cmake, 'multicore_example.uf2')}"
 end
 
 def run_qemu(flash, last_line)
@@ -138,6 +163,16 @@ namespace :test do
   task spinel: [SPINEL_MRBGEM, SPINEL] do
     sh FileUtils::RUBY, File.join(__dir__, 'test/spinel/run.rb'), SPINEL_MRBGEM, SPINEL, File.join(BUILD, 'tmp', 'spinel')
   end
+
+  namespace :mixed do
+    VMS.each_key do |vm|
+      desc "Run the apps of examples/c and examples/spinel on one table of C and spinel kernels, on the #{vm} VM"
+      task vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM, SPINEL] do
+        env = spinel_env.merge('SPINEL_KERNEL' => "#{File.join(EXAMPLES, 'spinel/kernel.rb')}:#{SPINEL_ENTRIES.join(',')}")
+        run_c_posix('mixed', vm, "multicore-mixed-#{vm}", %w[c spinel], env)
+      end
+    end
+  end
 end
 
 namespace :examples do
@@ -150,6 +185,40 @@ namespace :examples do
                           err: [:child, :out], &:read)
         check "posix #{vm}", output
       end
+    end
+  end
+
+  namespace :c do
+    namespace :posix do
+      VMS.each_key do |vm|
+        desc "Run examples/c/app.rb, with the kernels spec.c_kernel builds from examples/c/text.c, on PicoRuby for this machine on the #{vm} VM"
+        task(vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM]) { run_c_posix('c posix', vm, "multicore-c-#{vm}", %w[c]) }
+      end
+    end
+
+    namespace :esp32 do
+      VMS.each_key do |vm|
+        desc "Build the ESP32-S3 firmware that runs examples/c/app.rb on the #{vm} VM, run it on QEMU and compare its output with examples/c/expected.txt (needs the ESP-IDF environment and clang)"
+        task vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM] do
+          env = C_ENV.merge('C_KERNEL' => File.join(EXAMPLES, 'c'), 'BOARD_APP' => File.join(EXAMPLES, 'c/app.rb'))
+          run_esp32("c esp32 #{vm}", build_board('esp32', vm, name: 'esp32-c', env:), File.join(EXAMPLES, 'c/expected.txt'))
+        end
+      end
+    end
+
+    namespace :rp2040 do
+      VMS.each_key do |vm|
+        desc "Build the Raspberry Pi Pico 2 W firmware that runs examples/c/app.rb on the #{vm} VM"
+        task vm => [PICORUBY, File.join(PICO_SDK, 'lib/tinyusb/src'), C_MRBGEM, SPINEL_MRBGEM] do
+          env = C_ENV.merge('C_KERNEL' => File.join(EXAMPLES, 'c'), 'BOARD_APP' => File.join(EXAMPLES, 'c/app.rb'))
+          build_rp2040("c rp2040 #{vm}", build_board('rp2040', vm, name: 'rp2040-c', env:))
+        end
+      end
+    end
+
+    %w[posix esp32 rp2040].each do |platform|
+      desc "Run the C example on #{platform}, on both VMs"
+      task platform => VMS.keys.map { |vm| "examples:c:#{platform}:#{vm}" }
     end
   end
 
@@ -198,15 +267,7 @@ namespace :examples do
     VMS.each_key do |vm|
       desc "Build the Raspberry Pi Pico 2 W firmware that runs app.rb on the #{vm} VM"
       task vm => [PICORUBY, File.join(PICO_SDK, 'lib/tinyusb/src')] do
-        out = build_board('rp2040', vm)
-        cmake = File.join(out, 'cmake')
-        sh 'cmake', '-S', File.join(EXAMPLES, 'rp2040'), '-B', cmake, '-D', 'PICO_BOARD=pico2_w',
-           '-D', "PICO_SDK_PATH=#{PICO_SDK}", '-D', "BOARD_OUT=#{out}"
-        sh 'cmake', '--build', cmake
-        elf = File.join(cmake, 'multicore_example.elf')
-        symbols = IO.popen(['arm-none-eabi-nm', elf], &:read)
-        abort "rp2040 #{vm}: the worker loop is not in RAM in #{elf}" unless symbols.match?(/^2\h{7} t worker_main$/)
-        puts "rp2040 #{vm}: #{File.join(cmake, 'multicore_example.uf2')}"
+        build_rp2040("rp2040 #{vm}", build_board('rp2040', vm))
       end
     end
   end

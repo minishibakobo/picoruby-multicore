@@ -11,7 +11,7 @@
  * table below and calls it. The worker never touches the VM.
  *
  * Build-time constants (override with -D on the compiler command line of the
- * port). Each job slot holds one input and one output buffer plus 28 bytes of
+ * port). Each job slot holds one input and one output buffer plus 29 bytes of
  * bookkeeping. The slots (and on rp2040 core 1's stack) are allocated with
  * malloc by MULTICORE_start on the VM's core and freed by MULTICORE_stop once
  * the worker has really stopped; nothing is reserved while no worker runs. */
@@ -29,7 +29,7 @@
 #endif
 
 /* The kernel table. The firmware build must define `multicore_kernels`:
- * spinel/kernel.rb generates it over a spinel kernel, or a gem writes it by hand
+ * kernels/build.rb generates it over a spinel kernel and C libraries, or a gem writes it by hand
  * (examples/kernels). The last entry is all NULL. There is no default, so a
  * build without the table fails to link. */
 typedef int32_t (*multicore_kernel_fn)(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap);

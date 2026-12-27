@@ -51,6 +51,7 @@ jobs:
         with:
           ruby-version: '4.0'
       - run: rake test:spinel examples:spinel:posix
+      - run: rake examples:c:posix test:mixed:mruby test:mixed:mrubyc
 
   esp32:
     runs-on: ubuntu-latest
@@ -61,9 +62,9 @@ jobs:
         vm: [mruby, mrubyc]
     steps:
       - uses: actions/checkout@v4
-      - run: apt-get update && apt-get install -y ruby-dev && gem install --no-document prism
+      - run: apt-get update && apt-get install -y ruby-dev clang && gem install --no-document prism
       - shell: bash
-        run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }}
+        run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }} examples:c:esp32:${{ matrix.vm }}
 
   rp2040:
     runs-on: ubuntu-latest

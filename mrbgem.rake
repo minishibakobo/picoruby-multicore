@@ -1,4 +1,4 @@
-require_relative 'spinel/kernel'
+require_relative 'kernels/build'
 
 MRuby::Gem::Specification.new('picoruby-multicore') do |spec|
   spec.license = 'MIT'
@@ -21,5 +21,9 @@ MRuby::Gem::Specification.new('picoruby-multicore') do |spec|
     @spinel_kernel = [File.expand_path(path), entries]
   end
 
-  spec.post_user_config { MulticoreSpinel.setup(self, *@spinel_kernel) if @spinel_kernel }
+  def spec.c_kernel(name, **options)
+    (@c_kernels ||= {})[name] = options
+  end
+
+  spec.post_user_config { MulticoreKernels.setup(self, @spinel_kernel, @c_kernels.to_h) if @spinel_kernel || @c_kernels }
 end

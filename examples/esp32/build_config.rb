@@ -31,6 +31,11 @@ MRuby::CrossBuild.new(ENV.fetch('BOARD_TARGET', "multicore-esp32-#{vm}")) do |co
       spec.kernel kernel, ENV.fetch('SPINEL_ENTRIES').split(',')
     end
     conf.gem gemdir: ENV.fetch('SPINEL_VM_GEM')
+  elsif (text = ENV['C_KERNEL'])
+    conf.gem gemdir: File.expand_path('../..', __dir__) do |spec|
+      spec.c_kernel 'text', headers: ["#{text}/text.h"], sources: ["#{text}/text.c"]
+    end
+    conf.gem gemdir: text
   else
     conf.gem gemdir: File.expand_path('../..', __dir__)
     conf.gem gemdir: File.expand_path('../kernels', __dir__)
