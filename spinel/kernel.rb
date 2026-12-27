@@ -2,7 +2,7 @@ require 'fileutils'
 
 module MulticoreSpinel
   REPO = 'https://github.com/minishibakobo/spinel-mrbgem.git'
-  COMMIT = 'b11ad25d42ee14c17550a1357b8eb7b1d2341f4b'
+  COMMIT = 'e8e6346112a242125c901a6427203309f290bb75'
   NAME = 'kernel'
 
   module_function
