@@ -5,76 +5,58 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  host:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        config: [picoruby, picoruby-int32, femtoruby, picoruby32]
+        include:
+          - { name: lint, tasks: lint }
+          - { name: picoruby, tasks: 'test:picoruby' }
+          - { name: picoruby-int32, tasks: 'test:picoruby-int32' }
+          - { name: femtoruby, tasks: 'test:femtoruby' }
+          - { name: picoruby32, tasks: 'test:picoruby32', packages: gcc-multilib }
+          - { name: c, tasks: 'test:c' }
+          - { name: posix, tasks: 'examples:posix' }
+          - { name: spinel, tasks: 'test:spinel examples:spinel:posix' }
+          - { name: rp2040, tasks: 'examples:rp2040', packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '4.0'
-      - if: matrix.config == 'picoruby32'
-        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
-      - run: rake test:${{ matrix.config }}
-
-  test-c:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+          bundler-cache: ${{ matrix.name == 'lint' }}
+      - if: matrix.packages
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+      - if: matrix.name != 'lint' && matrix.name != 'c'
+        uses: actions/cache@v5
         with:
-          ruby-version: '4.0'
-      - run: rake test:c
-
-  posix:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        vm: [mruby, mrubyc]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '4.0'
-      - run: rake examples:posix:${{ matrix.vm }}
-
-  spinel:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '4.0'
-      - run: rake test:spinel examples:spinel:posix
+          path: build
+          # test/run.rb builds again what differs in content, so that the build of an earlier source can be taken up
+          key: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/support/**') }}
+          restore-keys: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-
+      - run: rake ${{ matrix.tasks }}
 
   esp32:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.5.4
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         vm: [mruby, mrubyc]
     steps:
-      - uses: actions/checkout@v4
-      - run: apt-get update && apt-get install -y ruby-dev && gem install --no-document prism
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+      - uses: actions/cache@v5
+        with:
+          path: build
+          key: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/support/**') }}
+          restore-keys: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-
       - shell: bash
         run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }}
-
-  rp2040:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        vm: [mruby, mrubyc]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '4.0'
-      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
-      - run: rake examples:rp2040:${{ matrix.vm }}
