@@ -138,6 +138,10 @@ calls through a c-mrbgem gem. `rake examples:c:posix` and `rake examples:c:esp32
 `rake examples:c:rp2040` builds its firmware for the Pico 2 W, and `rake test:mixed:<vm>` runs it and `examples/spinel`
 over one table.
 
+`examples/macos` reads the text of a picture with Apple's Vision while the VM goes on. `ocr.swift`, built as a static
+library, is a kernel through `spec.c_kernel` and a c-mrbgem gem of the VM. `rake examples:macos` runs it on both VMs, on a Mac
+with `swiftc`.
+
 `examples/spinel` runs its own `app.rb`, on PicoRuby for this machine and in
 the ESP32-S3 firmware on QEMU, and compares the output with
 `examples/spinel/expected.txt`. Its kernels come from `spec.kernel` over

@@ -222,6 +222,25 @@ namespace :examples do
     end
   end
 
+  namespace :macos do
+    VMS.each do |vm, bin|
+      desc "Run examples/macos/app.rb, which reads the text of a picture with Apple's Vision on the other core, on the #{vm} VM (needs macOS and swiftc)"
+      task vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM] do
+        dir = File.join(EXAMPLES, 'macos')
+        lib = File.join(BUILD, 'macos', 'libocr.a')
+        mkdir_p File.dirname(lib)
+        sh 'xcrun', 'swiftc', '-O', '-parse-as-library', '-emit-library', '-static', '-module-name', 'Ocr', File.join(dir, 'ocr.swift'), '-o', lib
+        env = C_ENV.merge('MRUBY_CONFIG' => File.join(dir, 'build_config.rb'), 'PICORB_VM' => vm, 'OCR_LIB' => lib)
+        sh env, 'rake', '-C', PICORUBY, 'all'
+        output = IO.popen([File.join(PICORUBY, "build/multicore-macos-#{vm}/bin", bin), 'app.rb'], chdir: dir, err: [:child, :out], &:read)
+        check "macos #{vm}", output, File.join(dir, 'expected.txt')
+      end
+    end
+  end
+
+  desc 'Run the macOS example on both VMs'
+  task macos: VMS.keys.map { |vm| "examples:macos:#{vm}" }
+
   namespace :spinel do
     namespace :posix do
       VMS.each do |vm, bin|
