@@ -38,7 +38,7 @@ jobs:
         with:
           path: build
           # test/run.rb builds again what differs in content, so that the build of an earlier source can be taken up
-          key: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/support/**') }}
+          key: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
           restore-keys: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-
       - run: rake ${{ matrix.tasks }}
 
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: build
-          key: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/support/**') }}
+          key: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
           restore-keys: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-
       - shell: bash
         run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }}
