@@ -23,3 +23,18 @@ module Calc
     a / b
   end
 end
+
+# tick runs as a task, about every 5 ms; beats asks it how far it is.
+module Beat
+  @beats = 0
+
+  #: () -> Integer
+  def self.tick
+    @beats += 1
+    raise "worn out" if @beats == 20
+    5
+  end
+
+  #: () -> Integer
+  def self.beats = @beats
+end

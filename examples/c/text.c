@@ -41,3 +41,14 @@ double text_mean(double a, double b) { return (a + b) / 2.0; }
 bool text_blank(const char *text) { return text[strspn(text, " \t\n")] == '\0'; }
 
 int32_t text_seen(void) { return seen; }
+
+static int32_t scans;
+
+/* Runs as a task: again after 5 ms, and never after the tenth time (-2). */
+int32_t
+text_scan(void)
+{
+  return ++scans < 10 ? 5 : -2;
+}
+
+int32_t text_scans(void) { return scans; }

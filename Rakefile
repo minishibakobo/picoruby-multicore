@@ -15,7 +15,7 @@ PICORUBY_SUBMODULES = {
   'mrbgems/mruby-compiler' => %w[lib/prism]
 }
 PICOTEST_PARALLEL_COMMIT = '4f5b9da2580d0db589ac41de9c24d3db81d532f6'
-SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div]
+SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div Beat.beats]
 
 BUILD = File.join(__dir__, 'build')
 EXAMPLES = File.join(__dir__, 'examples')
@@ -169,7 +169,7 @@ namespace :test do
       desc "Run the apps of examples/c and examples/spinel on one table of C and spinel kernels, on the #{vm} VM"
       task vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM, SPINEL] do
         env = spinel_env.merge('SPINEL_KERNEL' => "#{File.join(EXAMPLES, 'spinel/kernel.rb')}:#{SPINEL_ENTRIES.join(',')}")
-        run_c_posix('mixed', vm, "multicore-mixed-#{vm}", %w[c spinel], env)
+        run_c_posix('mixed', vm, "multicore-mixed-#{vm}", %w[c c/task spinel], env)
       end
     end
   end
@@ -192,7 +192,7 @@ namespace :examples do
     namespace :posix do
       VMS.each_key do |vm|
         desc "Run examples/c/app.rb, with the kernels spec.c_kernel builds from examples/c/text.c, on PicoRuby for this machine on the #{vm} VM"
-        task(vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM]) { run_c_posix('c posix', vm, "multicore-c-#{vm}", %w[c]) }
+        task(vm => [PICORUBY, C_MRBGEM, SPINEL_MRBGEM]) { run_c_posix('c posix', vm, "multicore-c-#{vm}", %w[c c/task]) }
       end
     end
 

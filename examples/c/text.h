@@ -9,5 +9,7 @@ const char *text_upper(const char *text);
 double text_mean(double a, double b);
 bool text_blank(const char *text);
 int32_t text_seen(void);
+int32_t text_scan(void);
+int32_t text_scans(void);
 
 #endif

@@ -18,18 +18,24 @@ module MulticoreKernels
   end
 
   # Adds to +spec+ one object with the table over the spinel kernel +ruby+, a path and its entries or nil, and
-  # the C libraries +c+, each a name and the options of `spec.c_kernel`.
-  def setup(spec, ruby, c)
+  # the C libraries +c+, each a name and the options of `spec.c_kernel`. +tasks+ has, by `Module.method`, the
+  # kernels that can keep running, and how; those no C library has are methods of the spinel kernel.
+  def setup(spec, ruby, c, tasks)
+    refuse_vm_malloc(spec.build)
     tool = MulticoreSpinel.checkout(File.join(spec.build.build_dir, 'spinel-mrbgem'))
     MulticoreSpinel.load_spinel_mrbgem(tool)
     MulticoreC.load_c_mrbgem(MulticoreC.checkout(File.join(spec.build.build_dir, 'c-mrbgem-checkout'))) unless c.empty?
     dir = File.join(spec.build_dir, 'kernel')
-    built = ruby ? [MulticoreSpinel.library(spec, *ruby, File.join(dir, 'spinel'))] : []
-    built += c.map { |name, options| MulticoreC.library(spec, name, options, File.join(dir, 'c', name), tool) }
+    built = c.map { |name, options| MulticoreC.library(spec, name, options, File.join(dir, 'c', name), tool) }
+    if ruby
+      kernel, entries = ruby
+      in_ruby = tasks.keys - built.flat_map { |lib, *| lib.entries.map { |e| "#{e.mod}.#{e.name}" } }
+      built.unshift(MulticoreSpinel.library(spec, kernel, entries | in_ruby, File.join(dir, 'spinel')))
+    end
     tables = File.join(dir, 'table')
     objdir = File.join(dir, 'obj')
     table = File.join(tables, 'multicore_kernels.c')
-    text = table(built.map(&:first))
+    text = table(built.map(&:first), tasks)
     FileUtils.mkdir_p(tables)
     File.write(table, text) unless File.file?(table) && File.read(table) == text
     spec.cc.define_rules(objdir, tables) { spec.cc.clone.tap { |cc| cc.include_paths.concat(built.map(&:last)) } }
@@ -39,19 +45,30 @@ module MulticoreKernels
     spec.objs << out
   end
 
-  # The C of the table over the entries of each of +libs+.
-  def table(libs)
+  # Stops a mruby/c build for this machine whose `malloc` takes from the VM's heap, which has no lock: a kernel
+  # allocates on another thread than the VM.
+  def refuse_vm_malloc(build)
+    defines = build.cc.defines.flatten
+    return unless build.posix? && %w[PICORB_VM_MRUBYC PICORB_ALLOC_ESTALLOC MRBC_ALLOC_LIBC].all? { defines.include?(_1) }
+    raise 'picoruby-multicore: conf.femtoruby puts the VM\'s heap, which has no lock, behind malloc, and a kernel ' \
+          'allocates on another thread; use conf.femtoruby(alloc_estalloc: false)'
+  end
+
+  # The C of the table over the entries of each of +libs+, with +tasks+ as for #setup.
+  def table(libs, tasks = {})
     names = libs.flat_map { |lib| lib.entries.map(&:name) }
     twice = names.select { names.count(_1) > 1 }.uniq
     raise "picoruby-multicore looks kernels up by method name, and more than one module has #{twice.join(', ')}" unless twice.empty?
+    unknown = tasks.keys - libs.flat_map { |lib| lib.entries.map { |e| "#{e.mod}.#{e.name}" } }
+    raise "picoruby-multicore: no kernel is named #{unknown.join(', ')}" unless unknown.empty?
     <<~C
       #include "multicore.h"
       #include "multicore_wire.h"
       #{libs.map { |lib| "#include \"spinel_mrbgem/#{lib.name}.h\"" }.join("\n")}
 
-      #{libs.flat_map { |lib| lib.entries.map { call(lib, _1) } }.join("\n")}
+      #{libs.flat_map { |lib| lib.entries.map { |e| call(lib, e) + task(lib, e, tasks["#{e.mod}.#{e.name}"]) } }.join("\n")}
       const multicore_kernel_t multicore_kernels[] = {
-      #{libs.flat_map { |lib| lib.entries.map { row(lib, _1) } }.join}  { NULL, NULL, NULL, NULL, NULL }
+      #{libs.flat_map { |lib| lib.entries.map { |e| row(lib, e, tasks.key?("#{e.mod}.#{e.name}")) } }.join}  { NULL, NULL, NULL, NULL, NULL, NULL }
       };
     C
   end
@@ -87,8 +104,23 @@ module MulticoreKernels
     C
   end
 
-  def row(lib, e)
+  # The C that says how +e+ keeps running, or nothing without +how+.
+  def task(lib, e, how)
+    return '' unless how
+    args, ret = SpinelMrbgem::Glue.types(e)
+    unless args.empty? && ret.kind == :int
+      raise "picoruby-multicore: the task #{e.mod}.#{e.name} is #{SpinelMrbgem::Glue.signature(e)}; a task is () -> Integer"
+    end
     f = "#{lib.name}_#{e.func}"
-    "  { \"#{e.name}\", #{f}_call, #{f}_signature, #{lib.name}_init, #{lib.name}_error_message },\n"
+    <<~C
+      static const multicore_kernel_task_t #{f}_task = {
+        #{f}, #{how[:core]}, #{how[:priority]}, #{how[:stack]}, #{how[:psram] ? 'true' : 'false'}
+      };
+    C
+  end
+
+  def row(lib, e, task)
+    f = "#{lib.name}_#{e.func}"
+    "  { \"#{e.name}\", #{f}_call, #{f}_signature, #{lib.name}_init, #{lib.name}_error_message, #{task ? "&#{f}_task" : 'NULL'} },\n"
   end
 end

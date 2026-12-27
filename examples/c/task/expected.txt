@@ -1,0 +1,2 @@
+after 10 scans: ended
+the scan is stopped

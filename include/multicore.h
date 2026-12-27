@@ -31,7 +31,19 @@
 /* The kernel table. The firmware build must define `multicore_kernels`:
  * kernels/build.rb generates it over a spinel kernel and C libraries, or a gem writes it by hand
  * (examples/kernels). The last entry is all NULL. There is no default, so a
- * build without the table fails to link. */
+ * build without the table fails to link; `spec.no_kernels` puts in an empty one.
+ *
+ * A kernel whose `task` is set can also be started as a task that keeps running
+ * (MULTICORE_named_*): `step` writes to `wait` what a multicore_step_fn returns
+ * (include/multicore_task.h), and answers nonzero when it raised. A build makes
+ * its kernels take turns, the steps included: one runs at a time. */
+typedef struct {
+  int (*step)(intptr_t *wait);
+  int core;
+  int priority;
+  uint32_t stack_bytes;
+  bool stack_in_psram;
+} multicore_kernel_task_t;
 typedef int32_t (*multicore_kernel_fn)(const uint8_t *in, int32_t in_len, uint8_t *out, int32_t out_cap);
 typedef struct {
   const char *name;                    /* method name ("scale_sum") */
@@ -39,6 +51,7 @@ typedef struct {
   const char *(*signature)(void);      /* <lib>_<method>_signature */
   void (*init)(void);                  /* <lib>_init: once before the first call (idempotent) */
   const char *(*error_message)(void);  /* <lib>_error_message: the message of the exception a -3 call raised */
+  const multicore_kernel_task_t *task; /* NULL, or how the kernel runs as a task */
 } multicore_kernel_t;
 extern const multicore_kernel_t multicore_kernels[];
 
@@ -54,6 +67,9 @@ extern const multicore_kernel_t multicore_kernels[];
 #define MULTICORE_CORE_BUSY    2
 #define MULTICORE_START_FAILED 3
 #define MULTICORE_NO_MEMORY    4  /* malloc returned NULL; nothing is left allocated */
+#define MULTICORE_UNSUPPORTED  5  /* the port has no tasks */
+#define MULTICORE_NOT_A_TASK   6
+#define MULTICORE_TOO_MANY     7  /* MULTICORE_MAX_TASKS are in use */
 
 /* MULTICORE_submit() failures (a job id is >= 0). */
 #define MULTICORE_E_NOT_RUNNING   (-1)
@@ -103,6 +119,21 @@ void MULTICORE_names(char *buf, int cap);
 int MULTICORE_in_cap(void);
 int MULTICORE_out_cap(void);
 int MULTICORE_queue_depth(void);
+
+/* The kernels that are tasks, by name. start answers MULTICORE_OK or a status above. state is one
+ * of MULTICORE_TASK_*, or -1 for a name that is no task. error is the message of what the last
+ * step raised, "" when it raised nothing. stop is false when the step outlasted the wait. */
+#define MULTICORE_TASK_STOPPED 0
+#define MULTICORE_TASK_RUNNING 1
+#define MULTICORE_TASK_ENDED   2
+#define MULTICORE_TASK_RAISED  3
+int MULTICORE_named_start(const char *name);
+void MULTICORE_named_wake(const char *name);
+bool MULTICORE_named_stop(const char *name);
+int MULTICORE_named_state(const char *name);
+int MULTICORE_named_stack_free(const char *name);
+const char *MULTICORE_named_error(const char *name);
+void MULTICORE_named_stop_all(void);
 
 /* Milliseconds from a monotonic clock; wraps at 2^32. */
 uint32_t MULTICORE_now_ms(void);

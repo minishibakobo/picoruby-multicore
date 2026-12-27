@@ -9,6 +9,7 @@
  * path at every step. */
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -76,6 +77,7 @@ multicore_posix_fail_after(int n)
 
 #define MC_MALLOC(n) posix_malloc(n)
 #define MC_FREE(p) posix_free(p)
+#define MC_HAS_TASKS
 #define MC_WAKE() posix_wake()
 #include "../../include/multicore_engine.h"
 
@@ -142,7 +144,13 @@ MULTICORE_start(void)
   stop_requested = false;
   wake_pending = false;
   __atomic_store_n(&worker_done, false, __ATOMIC_RELEASE);
-  if (pthread_create(&thread, NULL, worker_main, NULL) != 0) {
+  /* The worker takes no signal: the VMs' timer signal has to interrupt the VM's own thread. */
+  sigset_t all, before;
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &before);
+  const int failed = pthread_create(&thread, NULL, worker_main, NULL);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  if (failed) {
     mc_free_slots();
     return MULTICORE_START_FAILED;
   }

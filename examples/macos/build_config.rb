@@ -30,7 +30,7 @@ MRuby::Build.new("multicore-macos-#{vm}") do |conf|
     conf.cc.defines << 'MRBC_TIMESLICE_TICK_COUNT=3'
     conf.cc.defines << 'PICORB_INT64'
     conf.cc.defines << 'MRBC_USE_STRING_UTF8'
-    conf.femtoruby
+    conf.femtoruby(alloc_estalloc: false)
   end
 
   conf.gembox 'minimum'
