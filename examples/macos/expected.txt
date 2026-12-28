@@ -1,0 +1,6 @@
+read rb-vision-mac: true
+read Japanese: true
+the VM ran while it read: true
+the VM's own copy reads the same: true
+a missing file: nil
+running after close = false

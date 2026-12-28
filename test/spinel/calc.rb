@@ -37,4 +37,11 @@ module Calc
 
   #: (Integer) -> Integer
   def self.count(i) = @counts[i]
+
+  #: () -> Integer
+  def self.tick
+    @counts[0] += 1
+    raise "full" if @counts[0] > 8
+    250
+  end
 end

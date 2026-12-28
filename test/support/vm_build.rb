@@ -10,7 +10,7 @@ module Checkout
     return dir if File.exist?(done)
 
     FileUtils.rm_rf(dir)
-    run "git", "init", "--quiet", dir
+    run "git", "init", "--quiet", "--object-format=#{commit.size == 64 ? "sha256" : "sha1"}", dir
     run "git", "-C", dir, "fetch", "--quiet", "--depth", "1", repository, commit
     run "git", "-C", dir, "checkout", "--quiet", "FETCH_HEAD"
     run "git", "-C", dir, "submodule", "--quiet", "update", "--init", "--depth", "1", "--jobs", "8", *submodules unless submodules.empty?
@@ -95,7 +95,7 @@ class VMBuild
   def compiler = IO.popen([*(ENV["CC"] || "gcc").split, "--version"], err: [:child, :out], &:read)
 
   def gem_files
-    @gems.values.flat_map { |gem| Dir[File.join(gem, "{*.c,mrbgem.rake,{include,mrblib,ports,src,tools}/**/*}")] }
+    @gems.values.flat_map { |gem| Dir[File.join(gem, "{*.{c,h},mrbgem.rake,{include,kernels,mrblib,ports,src,tools}/**/*}")] }
          .select { |path| File.file?(path) }.uniq.sort
   end
 

@@ -28,6 +28,7 @@ static TaskHandle_t worker = NULL;
 static volatile bool stop_requested = false;
 static volatile bool worker_done = false;
 
+#define MC_HAS_TASKS
 #define MC_WAKE() do { if (worker != NULL) { xTaskNotifyGive(worker); } } while (0)
 #include "../../include/multicore_engine.h"
 
@@ -67,7 +68,7 @@ MULTICORE_start(void)
   }
   ESP_LOGI(TAG, "start: " HEAP_FMT " (slots need %u bytes in %d blocks, the largest %u bytes; task stack %u bytes)", HEAP_ARGS,
            (unsigned)MC_SLOTS_BYTES, MC_BLOCKS,
-           (unsigned)(MULTICORE_IN_CAP > MULTICORE_OUT_CAP ? MULTICORE_IN_CAP : MULTICORE_OUT_CAP),
+           (unsigned)(MC_IN_BYTES > MULTICORE_OUT_CAP ? MC_IN_BYTES : MULTICORE_OUT_CAP),
            (unsigned)MULTICORE_STACK_BYTES);
   if (!mc_alloc_slots()) {
     ESP_LOGE(TAG, "job slots: malloc of %u bytes failed for the %s of slot %d (%d of %d blocks allocated before it): " HEAP_FMT,

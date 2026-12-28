@@ -17,5 +17,14 @@ rescue Multicore::KernelError => e
   puts "div(7, 0) raised Multicore::KernelError: #{e.message}"
 end
 
+beat = Multicore.task(:tick).start
+puts "the beat is #{beat.state}"
+sleep_ms(5) while Multicore.run(:beats) < 3
+puts "beats counted: #{Multicore.run(:beats) >= 3}"
+sleep_ms(5) while beat.running?
+puts "after #{Multicore.run(:beats)} beats: #{beat.state}, #{beat.error.message}"
+beat.stop
+puts "the beat is #{beat.state}"
+
 Multicore.close
 puts "running after close = #{Multicore.running?}"

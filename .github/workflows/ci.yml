@@ -25,7 +25,8 @@ jobs:
           - { name: c, tasks: 'test:c' }
           - { name: posix, tasks: 'examples:posix' }
           - { name: spinel, tasks: 'test:spinel examples:spinel:posix' }
-          - { name: rp2040, tasks: 'examples:rp2040', packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
+          - { name: c-kernels, tasks: 'examples:c:posix test:mixed' }
+          - { name: rp2040, tasks: 'examples:rp2040 examples:c:rp2040', packages: gcc-arm-none-eabi libnewlib-arm-none-eabi }
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
@@ -38,7 +39,7 @@ jobs:
         with:
           path: build
           # test/run.rb builds again what differs in content, so that the build of an earlier source can be taken up
-          key: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
+          key: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'c/**', 'examples/**', 'include/**', 'kernels/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
           restore-keys: build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-
       - run: rake ${{ matrix.tasks }}
 
@@ -56,7 +57,8 @@ jobs:
       - uses: actions/cache@v5
         with:
           path: build
-          key: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'examples/**', 'include/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
+          key: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.ruby-version', 'mrbgem.rake', 'c/**', 'examples/**', 'include/**', 'kernels/**', 'mrblib/**', 'ports/**', 'spinel/**', 'src/**', 'test/build_config/**', 'test/run.rb', 'test/spinel/**', 'test/support/**') }}
           restore-keys: build-esp32-${{ matrix.vm }}-${{ runner.os }}-${{ runner.arch }}-
+      - run: apt-get update && apt-get install -y clang
       - shell: bash
-        run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }}
+        run: . $IDF_PATH/export.sh && rake examples:esp32:${{ matrix.vm }} examples:spinel:esp32:${{ matrix.vm }} examples:c:esp32:${{ matrix.vm }}

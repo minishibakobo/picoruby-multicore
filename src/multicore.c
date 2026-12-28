@@ -17,6 +17,20 @@
 #define MC_NAME_MAX 64
 #define MC_NAMES_MAX 512
 
+/* The operations of _task, as mrblib/multicore.rb numbers them. */
+static int
+mc_task_op(const char *name, int op)
+{
+  switch (op) {
+    case 0: return MULTICORE_named_start(name);
+    case 1: MULTICORE_named_wake(name); return 0;
+    case 2: return MULTICORE_named_stop(name);
+    case 3: return MULTICORE_named_state(name);
+    case 4: return MULTICORE_named_stack_free(name);
+  }
+  return -1;
+}
+
 #if defined(PICORB_VM_MRUBY)
 #include "mruby/multicore.c"
 #elif defined(PICORB_VM_MRUBYC)

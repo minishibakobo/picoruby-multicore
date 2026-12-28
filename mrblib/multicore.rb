@@ -40,6 +40,10 @@ class Multicore
   end
   class Timeout < Error
   end
+  class NotATask < Error
+  end
+  class Unsupported < Error
+  end
 
   DEFAULT_TIMEOUT_MS = 10_000
 
@@ -299,6 +303,68 @@ class Multicore
     end
   end
 
+  # A kernel that keeps running on its core once started: the core calls it again
+  # after the milliseconds it returns. Its other methods never block, but stop.
+  class Task
+    STATES = [:stopped, :running, :ended, :raised]
+
+    attr_reader :name
+
+    def initialize(mc, name)
+      @mc = mc
+      @name = name
+    end
+
+    # The first call of the kernel comes at once. Nothing happens to a running task.
+    def start
+      st = @mc._task(@name, 0)
+      if st == 4
+        raise Multicore::NoMemory, "not enough memory for the stack of the task #{@name}"
+      elsif st == 5
+        raise Multicore::Unsupported, "this board has no tasks"
+      elsif st == 7
+        raise Multicore::QueueFull, "too many tasks have been started; stop one"
+      elsif st != 0
+        raise Multicore::Error, "the task #{@name} could not be started: this board lacks its core or priority"
+      end
+      self
+    end
+
+    # Ends the wait between two calls.
+    def wake
+      @mc._task(@name, 1)
+      self
+    end
+
+    # Waits for the end of a call that runs, and frees the task's memory.
+    def stop
+      if @mc._task(@name, 2) == 0
+        raise Multicore::Timeout, "the task #{@name} is still inside the kernel; call stop again later"
+      end
+      self
+    end
+
+    # :stopped, :running, :ended (the kernel returned -2) or :raised.
+    def state
+      STATES[@mc._task(@name, 3)]
+    end
+
+    def running?
+      state == :running
+    end
+
+    # What the kernel raised, as a Multicore::KernelError, or nil.
+    def error
+      return nil unless state == :raised
+      Multicore::KernelError.new("#{@name}: #{@mc._task_error(@name)}")
+    end
+
+    # The least stack that was ever left, in bytes (0 on posix).
+    def stack_free
+      @mc._task(@name, 4)
+    end
+  end
+
   # The one worker of the process is shared, so the class methods forward to a
   # single instance.
   def self.core
@@ -311,6 +377,11 @@ class Multicore
 
   def self.spawn(name, *args)
     core.spawn(name, *args)
+  end
+
+  # The task of a kernel that the build made one (spec.task).
+  def self.task(name)
+    core.task(name)
   end
 
   def self.running?
@@ -399,7 +470,16 @@ class Multicore
     Multicore::Job.new(self, id, n)
   end
 
-  # Stop the worker and release the core. Jobs still queued are dropped.
+  def task(name)
+    n = name.to_s
+    if _task(n, 3) < 0
+      raise Multicore::UnknownKernel, "unknown kernel #{n}" if _signature(n).nil?
+      raise Multicore::NotATask, "the kernel #{n} is not a task; name it with spec.task in the build config"
+    end
+    Multicore::Task.new(self, n)
+  end
+
+  # Stop the worker and release the core. Tasks go on. Jobs still queued are dropped.
   def close
     unless _stop
       raise Multicore::Timeout, "the worker is still inside a kernel; call close again later"
