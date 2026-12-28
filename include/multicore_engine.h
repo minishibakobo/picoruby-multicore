@@ -9,6 +9,7 @@
  *   MC_BARRIER()  full memory barrier
  *   MC_WAKE()     tell the worker there is work (after the barrier)
  *   MC_FUNC(f)    optional: wraps the name of every function the worker runs
+ *   MC_HAS_TASKS  optional: the port has multicore_task.c, so kernels can be tasks
  *
  * Ownership: core 0 (the VM) is the only writer of a slot in the FREE and
  * DONE states and the only one that queues; the worker owns a slot from
@@ -38,6 +39,16 @@
 #error "the port must define MC_WAKE before including multicore_engine.h"
 #endif
 
+#ifdef MC_HAS_TASKS
+#include "multicore_task.h"
+static multicore_lock_t mc_kernels_lock;
+#define MC_KERNELS_LOCK()   MULTICORE_lock(&mc_kernels_lock)
+#define MC_KERNELS_UNLOCK() MULTICORE_unlock(&mc_kernels_lock)
+#else
+#define MC_KERNELS_LOCK()
+#define MC_KERNELS_UNLOCK()
+#endif
+
 #define MULTICORE_MAX_KERNELS 64  /* kernels whose init is tracked; later ones init on every call */
 
 /* state and forget cross between the cores: acquire on read, release on write. */
@@ -54,7 +65,7 @@ typedef struct {
   int32_t in_len;
   int32_t status;
   int32_t out_len;
-  uint8_t *in;   /* MULTICORE_IN_CAP bytes, its own malloc block */
+  uint8_t *in;   /* MC_IN_BYTES bytes, its own malloc block */
   uint8_t *out;  /* MULTICORE_OUT_CAP bytes, its own malloc block */
 } mc_slot_t;
 
@@ -72,11 +83,14 @@ static struct {
   int blocks_before;
 } mc_alloc_failure;
 
+/* A C kernel looks for a NUL in the byte after a String, which may end where the input does. */
+#define MC_IN_BYTES (MULTICORE_IN_CAP + 1)
+
 /* The slot array and every buffer are separate small blocks, so the largest contiguous request is
- * max(MULTICORE_IN_CAP, MULTICORE_OUT_CAP) however deep the queue is. */
+ * max(MC_IN_BYTES, MULTICORE_OUT_CAP) however deep the queue is. */
 #define MC_BLOCKS (1 + 2 * MULTICORE_QUEUE_DEPTH)
 #define MC_SLOTS_BYTES (sizeof(mc_slot_t) * MULTICORE_QUEUE_DEPTH + \
-                        (size_t)MULTICORE_QUEUE_DEPTH * (MULTICORE_IN_CAP + MULTICORE_OUT_CAP))
+                        (size_t)MULTICORE_QUEUE_DEPTH * (MC_IN_BYTES + MULTICORE_OUT_CAP))
 
 /* Only after the worker has really stopped. */
 static void
@@ -116,11 +130,11 @@ mc_alloc_slots(void)
   blocks++;
   memset(mc_slots, 0, sizeof(mc_slot_t) * MULTICORE_QUEUE_DEPTH);
   for (i = 0; i < MULTICORE_QUEUE_DEPTH; i++) {
-    mc_slots[i].in = (uint8_t *)MC_MALLOC(MULTICORE_IN_CAP);
+    mc_slots[i].in = (uint8_t *)MC_MALLOC(MC_IN_BYTES);
     if (mc_slots[i].in == NULL) {
       mc_alloc_failure.what = "input buffer";
       mc_alloc_failure.index = i;
-      mc_alloc_failure.bytes = MULTICORE_IN_CAP;
+      mc_alloc_failure.bytes = MC_IN_BYTES;
       mc_alloc_failure.blocks_before = blocks;
       mc_free_slots();
       return false;
@@ -139,6 +153,20 @@ mc_alloc_slots(void)
   }
   MC_BARRIER();
   return true;
+}
+
+/* With the kernels' lock held. */
+static const multicore_kernel_t *
+MC_FUNC(mc_ready_kernel)(int kernel)
+{
+  const multicore_kernel_t *k = &multicore_kernels[kernel];
+  if (kernel >= MULTICORE_MAX_KERNELS || !mc_inited[kernel]) {
+    k->init();
+    if (kernel < MULTICORE_MAX_KERNELS) {
+      mc_inited[kernel] = 1;
+    }
+  }
+  return k;
 }
 
 /* Runs the oldest queued job, if any, on the calling (worker) core. */
@@ -160,13 +188,8 @@ MC_FUNC(mc_worker_run_one)(void)
   MC_BARRIER();
   MC_SET(best->state, MC_RUNNING);
 
-  const multicore_kernel_t *k = &multicore_kernels[best->kernel];
-  if (best->kernel >= MULTICORE_MAX_KERNELS || !mc_inited[best->kernel]) {
-    k->init();
-    if (best->kernel < MULTICORE_MAX_KERNELS) {
-      mc_inited[best->kernel] = 1;
-    }
-  }
+  MC_KERNELS_LOCK();
+  const multicore_kernel_t *k = mc_ready_kernel(best->kernel);
   int32_t status = k->call(best->in, best->in_len, best->out, MULTICORE_OUT_CAP);
   int32_t len = 0;
   if (status > MULTICORE_OUT_CAP) {
@@ -184,6 +207,7 @@ MC_FUNC(mc_worker_run_one)(void)
       len++;
     }
   }
+  MC_KERNELS_UNLOCK();
   best->status = status;
   best->out_len = len;
   MC_BARRIER();
@@ -250,6 +274,7 @@ MULTICORE_submit(const char *name, const uint8_t *in, int32_t in_len)
     return MULTICORE_E_QUEUE_FULL;
   }
   memcpy(slot->in, in, (size_t)in_len);
+  slot->in[in_len] = 0;
   slot->in_len = in_len;
   slot->kernel = k;
   MC_SET(slot->forget, 0);
@@ -344,6 +369,165 @@ MULTICORE_names(char *buf, int cap)
     buf[n] = '\0';
   }
 }
+
+#ifdef MC_HAS_TASKS
+#ifndef MULTICORE_MAX_TASKS
+#define MULTICORE_MAX_TASKS 8
+#endif
+#define MC_TASK_STOP_MS 2000
+
+/* `kernel` and `task` belong to the VM's core; the task writes `raised` and `error` before it ends. */
+typedef struct {
+  multicore_task_t task;
+  const multicore_kernel_t *kernel;
+  bool raised;
+  char error[96];
+} mc_named_t;
+
+static mc_named_t mc_named[MULTICORE_MAX_TASKS];
+
+static int32_t
+mc_named_step(void *context)
+{
+  mc_named_t *named = context;
+  intptr_t wait = 0;
+  MC_KERNELS_LOCK();
+  const multicore_kernel_t *k = mc_ready_kernel((int)(named->kernel - multicore_kernels));
+  if (k->task->step(&wait)) {
+    const char *message = k->error_message != NULL ? k->error_message() : NULL;
+    strncpy(named->error, message != NULL ? message : "the step raised", sizeof named->error - 1);
+    named->raised = true;
+    wait = MULTICORE_TASK_END;
+  }
+  MC_KERNELS_UNLOCK();
+  return wait < MULTICORE_TASK_END ? MULTICORE_TASK_END : wait > INT32_MAX ? INT32_MAX : (int32_t)wait;
+}
+
+static mc_named_t *
+mc_find_named(const char *name)
+{
+  int i;
+  for (i = 0; i < MULTICORE_MAX_TASKS; i++) {
+    if (mc_named[i].kernel != NULL && strcmp(mc_named[i].kernel->name, name) == 0) {
+      return &mc_named[i];
+    }
+  }
+  return NULL;
+}
+
+int
+MULTICORE_named_start(const char *name)
+{
+  const int kernel = mc_find_kernel(name);
+  int i;
+  if (kernel < 0 || multicore_kernels[kernel].task == NULL) {
+    return MULTICORE_NOT_A_TASK;
+  }
+  mc_named_t *named = mc_find_named(name);
+  for (i = 0; named == NULL && i < MULTICORE_MAX_TASKS; i++) {
+    if (mc_named[i].kernel == NULL) {
+      named = &mc_named[i];
+    }
+  }
+  if (named == NULL) {
+    return MULTICORE_TOO_MANY;
+  }
+  if (MULTICORE_task_alive(&named->task)) {
+    return MULTICORE_OK;
+  }
+  const multicore_kernel_task_t *how = multicore_kernels[kernel].task;
+  const multicore_task_config_t config = {
+    .name = multicore_kernels[kernel].name, .step = mc_named_step, .context = named, .core = how->core, .priority = how->priority,
+    .stack_bytes = how->stack_bytes, .stack_in_psram = how->stack_in_psram,
+  };
+  named->kernel = &multicore_kernels[kernel];
+  named->raised = false;
+  memset(named->error, 0, sizeof named->error);
+  const int status = MULTICORE_task_start(&named->task, &config);
+  if (status != MULTICORE_OK) {
+    named->kernel = NULL;
+  }
+  return status;
+}
+
+void
+MULTICORE_named_wake(const char *name)
+{
+  mc_named_t *named = mc_find_named(name);
+  if (named != NULL) {
+    MULTICORE_task_wake(&named->task);
+  }
+}
+
+bool
+MULTICORE_named_stop(const char *name)
+{
+  mc_named_t *named = mc_find_named(name);
+  if (named == NULL) {
+    return true;
+  }
+  if (!MULTICORE_task_stop(&named->task, MC_TASK_STOP_MS)) {
+    return false;
+  }
+  named->kernel = NULL;
+  return true;
+}
+
+int
+MULTICORE_named_state(const char *name)
+{
+  const int kernel = mc_find_kernel(name);
+  if (kernel < 0 || multicore_kernels[kernel].task == NULL) {
+    return -1;
+  }
+  mc_named_t *named = mc_find_named(name);
+  if (named == NULL) {
+    return MULTICORE_TASK_STOPPED;
+  }
+  if (MULTICORE_task_alive(&named->task)) {
+    return MULTICORE_TASK_RUNNING;
+  }
+  return named->raised ? MULTICORE_TASK_RAISED : MULTICORE_TASK_ENDED;
+}
+
+int
+MULTICORE_named_stack_free(const char *name)
+{
+  mc_named_t *named = mc_find_named(name);
+  return named == NULL ? 0 : MULTICORE_task_stack_free(&named->task);
+}
+
+const char *
+MULTICORE_named_error(const char *name)
+{
+  mc_named_t *named = mc_find_named(name);
+  return named == NULL || MULTICORE_task_alive(&named->task) ? "" : named->error;
+}
+
+void
+MULTICORE_named_stop_all(void)
+{
+  int i;
+  for (i = 0; i < MULTICORE_MAX_TASKS; i++) {
+    if (mc_named[i].kernel != NULL) {
+      MULTICORE_named_stop(mc_named[i].kernel->name);
+    }
+  }
+}
+#else
+int MULTICORE_named_start(const char *name) { (void)name; return MULTICORE_UNSUPPORTED; }
+void MULTICORE_named_wake(const char *name) { (void)name; }
+bool MULTICORE_named_stop(const char *name) { (void)name; return true; }
+int
+MULTICORE_named_state(const char *name)
+{
+  const int kernel = mc_find_kernel(name);
+  return kernel < 0 || multicore_kernels[kernel].task == NULL ? -1 : MULTICORE_TASK_STOPPED;
+}
+int MULTICORE_named_stack_free(const char *name) { (void)name; return 0; }
+const char *MULTICORE_named_error(const char *name) { (void)name; return ""; }
+void MULTICORE_named_stop_all(void) {}
+#endif
 
 int MULTICORE_in_cap(void) { return MULTICORE_IN_CAP; }
 int MULTICORE_out_cap(void) { return MULTICORE_OUT_CAP; }

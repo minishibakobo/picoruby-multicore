@@ -1,6 +1,6 @@
 vm = ENV.fetch('PICORB_VM', 'mruby')
 
-MRuby::CrossBuild.new("multicore-rp2040-#{vm}") do |conf|
+MRuby::CrossBuild.new(ENV.fetch('BOARD_TARGET', "multicore-rp2040-#{vm}")) do |conf|
   conf.toolchain :gcc
   conf.cc.command = 'arm-none-eabi-gcc'
   conf.linker.command = 'arm-none-eabi-ld'
@@ -32,6 +32,13 @@ MRuby::CrossBuild.new("multicore-rp2040-#{vm}") do |conf|
   end
   conf.gembox 'minimum'
   conf.gem core: 'picoruby-machine'
-  conf.gem gemdir: File.expand_path('../..', __dir__)
-  conf.gem gemdir: File.expand_path('../kernels', __dir__)
+  if (text = ENV['C_KERNEL'])
+    conf.gem gemdir: File.expand_path('../..', __dir__) do |spec|
+      spec.c_kernel 'text', headers: ["#{text}/text.h"], sources: ["#{text}/text.c"]
+    end
+    conf.gem gemdir: text
+  else
+    conf.gem gemdir: File.expand_path('../..', __dir__)
+    conf.gem gemdir: File.expand_path('../kernels', __dir__)
+  end
 end

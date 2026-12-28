@@ -1,0 +1,9 @@
+words on the other core = 3
+sum_to(1000000) = 21
+sum_to(1000000) on the VM = 21
+upper('core') = "CORE"
+upper of 70 bytes = nil
+mean(1.0, 2) = 1.5
+blank(' ') = true
+seen on the other core = 2, on the VM = 0
+running after close = false

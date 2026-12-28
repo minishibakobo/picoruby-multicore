@@ -120,6 +120,35 @@ c_multicore__now_ms(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_INT_RETURN((mrbc_int_t)(MULTICORE_now_ms() & 0x3fffffff));
 }
 
+/* _task(name, op) -> what the MULTICORE_named_* function of `op` answers */
+static void
+c_multicore__task(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  char name_buf[MC_NAME_MAX];
+  int name_len = mrbc_string_size(&v[1]);
+  if (name_len >= MC_NAME_MAX) {
+    SET_INT_RETURN(-1);
+    return;
+  }
+  memcpy(name_buf, mrbc_string_cstr(&v[1]), (size_t)name_len);
+  name_buf[name_len] = '\0';
+  SET_INT_RETURN(mc_task_op(name_buf, (int)GET_INT_ARG(2)));
+}
+
+/* _task_error(name) -> the message of what the task's last step raised, or "" */
+static void
+c_multicore__task_error(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  char name_buf[MC_NAME_MAX];
+  int name_len = mrbc_string_size(&v[1]);
+  if (name_len >= MC_NAME_MAX) {
+    name_len = 0;
+  }
+  memcpy(name_buf, mrbc_string_cstr(&v[1]), (size_t)name_len);
+  name_buf[name_len] = '\0';
+  SET_RETURN(mrbc_string_new_cstr(vm, MULTICORE_named_error(name_buf)));
+}
+
 void
 mrbc_multicore_init(mrbc_vm *vm)
 {
@@ -135,4 +164,6 @@ mrbc_multicore_init(mrbc_vm *vm)
   mrbc_define_method(vm, c, "_names", c_multicore__names);
   mrbc_define_method(vm, c, "_limits", c_multicore__limits);
   mrbc_define_method(vm, c, "_now_ms", c_multicore__now_ms);
+  mrbc_define_method(vm, c, "_task", c_multicore__task);
+  mrbc_define_method(vm, c, "_task_error", c_multicore__task_error);
 }

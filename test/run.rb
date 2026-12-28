@@ -1,7 +1,7 @@
 # Runs the checks named, side by side: ruby test/run.rb test:picoruby examples:posix:mruby
 # Each check writes the output of its commands to build/logs/ and prints it when it fails.
 require 'json'
-require_relative '../spinel/kernel'
+require_relative '../kernels/build'
 require_relative 'support/vm_build'
 
 ROOT = File.realpath('..', __dir__)
@@ -13,10 +13,10 @@ PICORUBY = ['https://github.com/picoruby/picoruby.git', '09dbb9d040f47916896aae2
 ]].freeze # 4.1.0. littlefs is for the boards on the mruby/c VM
 PICO_SDK = 'mrbgems/picoruby-r2p2/lib/pico-sdk'.freeze
 PICOTEST_PARALLEL = ['https://github.com/minishibakobo/picoruby-picotest-parallel.git', '78906f9824e2af95832fbb9ae1cc70794f3f5f78'].freeze
-SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div].freeze
+SPINEL_ENTRIES = %w[Calc.fib Calc.half Calc.greet Calc.div Beat.beats].freeze
 VMS = { 'mruby' => 'picoruby', 'mrubyc' => 'femtoruby' }.freeze
 TEST_VMS = { 'picoruby' => 'picoruby', 'picoruby-int32' => 'picoruby', 'femtoruby' => 'femtoruby', 'picoruby32' => 'picoruby' }.freeze
-KERNEL_RB = File.join(ROOT, 'spinel', 'kernel.rb')
+KERNEL_BUILD = %w[kernels/build.rb spinel/kernel.rb c/kernel.rb].map { |file| File.join(ROOT, file) }.freeze
 EXAMPLE_KERNEL = File.join(EXAMPLES, 'spinel', 'kernel.rb')
 QEMU_TIMEOUT = 120
 CHECKS = {}
@@ -36,6 +36,8 @@ def picoruby = once(:picoruby) { Checkout.fetch(BUILD, *PICORUBY) }
 def spinel_mrbgem
   once(:spinel_mrbgem) { ENV['SPINEL_MRBGEM_DIR'] || Checkout.fetch(BUILD, MulticoreSpinel::REPO, MulticoreSpinel::COMMIT) }
 end
+
+def c_mrbgem = once(:c_mrbgem) { ENV['C_MRBGEM_DIR'] || Checkout.fetch(BUILD, MulticoreC::REPO, MulticoreC::COMMIT) }
 
 def spinel
   once(:spinel) do
@@ -103,6 +105,19 @@ def spinel_vm_gem(log)
   end
 end
 
+C_GEM = { 'picoruby-text' => File.join(EXAMPLES, 'c') }.freeze
+def c_env = { 'SPINEL_MRBGEM_DIR' => spinel_mrbgem, 'C_MRBGEM_DIR' => c_mrbgem }
+def c_board_env = { 'C_KERNEL' => File.join(EXAMPLES, 'c'), **c_env }
+
+# Builds examples/c for this machine and compares the output of each of the apps with its expected.txt
+def run_c_posix(target, name, apps, gems: C_GEM, files: [], env: {})
+  built = vm(target, 'examples/c/build_config.rb', gems: gems, files: [*KERNEL_BUILD, *files],
+                                                   env: { 'PICORB_VM' => name, 'C_TARGET' => target, **c_env, **env })
+  bin = VMS.fetch(name)
+  built.build(built.bin(bin))
+  apps.each { |app| compare(app_output(built, bin, File.join(app, 'app.rb')), File.join(EXAMPLES, app, 'expected.txt')) }
+end
+
 def spinel_env(vm_gem) = { 'SPINEL' => spinel, 'SPINEL_MRBGEM_DIR' => spinel_mrbgem, 'SPINEL_VM_GEM' => vm_gem }
 
 VMS.each do |name, bin|
@@ -115,7 +130,7 @@ VMS.each do |name, bin|
 
   check "examples:spinel:posix:#{name}" do |log|
     vm_gem = spinel_vm_gem(log)
-    built = vm("multicore-spinel-#{name}", 'examples/spinel/build_config.rb', gems: { 'picoruby-calc' => vm_gem }, files: [KERNEL_RB, EXAMPLE_KERNEL],
+    built = vm("multicore-spinel-#{name}", 'examples/spinel/build_config.rb', gems: { 'picoruby-calc' => vm_gem }, files: [*KERNEL_BUILD, EXAMPLE_KERNEL],
                                                                              env: { 'PICORB_VM' => name, **spinel_env(vm_gem) })
     built.build(built.bin(bin))
     compare app_output(built, bin, 'spinel/app.rb'), File.join(EXAMPLES, 'spinel', 'expected.txt')
@@ -154,6 +169,22 @@ def run_esp32(log, out, expected)
   compare(first && last ? lines[first..last].join : uart, expected)
 end
 
+def link_rp2040(log, out)
+  sdk = once(:pico_sdk) do
+    commit = IO.popen(['git', '-C', picoruby, 'rev-parse', "HEAD:#{PICO_SDK}"], &:read).strip
+    Checkout.fetch(BUILD, 'https://github.com/raspberrypi/pico-sdk.git', commit, %w[lib/tinyusb])
+  end
+  cmake = File.join(out, 'cmake')
+  run log, 'cmake', '-S', File.join(EXAMPLES, 'rp2040'), '-B', cmake, '-D', 'PICO_BOARD=pico2_w',
+      '-D', "PICO_SDK_PATH=#{sdk}", '-D', "BOARD_OUT=#{out}"
+  run log, 'cmake', '--build', cmake
+  elf = File.join(cmake, 'multicore_example.elf')
+  symbols = IO.popen(['arm-none-eabi-nm', elf], &:read)
+  raise "the worker loop is not in RAM in #{elf}" unless symbols.match?(/^2\h{7} t worker_main$/)
+
+  File.join(cmake, 'multicore_example.uf2')
+end
+
 def run_qemu(flash, last_line)
   uart = +''
   IO.popen(['qemu-system-xtensa', '-M', 'esp32s3', '-nographic', '-serial', 'mon:stdio',
@@ -185,27 +216,48 @@ VMS.each_key do |name|
   check "examples:spinel:esp32:#{name}" do |log|
     vm_gem = spinel_vm_gem(log)
     out = build_board('esp32', 'esp32-spinel', name, app: File.join(EXAMPLES, 'spinel', 'app.rb'), gems: { 'picoruby-calc' => vm_gem },
-                                                     files: [KERNEL_RB, EXAMPLE_KERNEL],
+                                                     files: [*KERNEL_BUILD, EXAMPLE_KERNEL],
                                                      env: { 'SPINEL_KERNEL' => EXAMPLE_KERNEL, 'SPINEL_ENTRIES' => SPINEL_ENTRIES.join(','),
                                                             **spinel_env(vm_gem) })
     run_esp32(log, out, File.join(EXAMPLES, 'spinel', 'expected.txt'))
   end
 
-  check "examples:rp2040:#{name}" do |log|
-    sdk = once(:pico_sdk) do
-      commit = IO.popen(['git', '-C', picoruby, 'rev-parse', "HEAD:#{PICO_SDK}"], &:read).strip
-      Checkout.fetch(BUILD, 'https://github.com/raspberrypi/pico-sdk.git', commit, %w[lib/tinyusb])
-    end
-    out = build_board('rp2040', 'rp2040', name, gems: example_kernels)
-    cmake = File.join(out, 'cmake')
-    run log, 'cmake', '-S', File.join(EXAMPLES, 'rp2040'), '-B', cmake, '-D', 'PICO_BOARD=pico2_w',
-        '-D', "PICO_SDK_PATH=#{sdk}", '-D', "BOARD_OUT=#{out}"
-    run log, 'cmake', '--build', cmake
-    elf = File.join(cmake, 'multicore_example.elf')
-    symbols = IO.popen(['arm-none-eabi-nm', elf], &:read)
-    raise "the worker loop is not in RAM in #{elf}" unless symbols.match?(/^2\h{7} t worker_main$/)
+  check "examples:c:esp32:#{name}" do |log|
+    out = build_board('esp32', 'esp32-c', name, app: File.join(EXAMPLES, 'c', 'app.rb'), gems: C_GEM, files: KERNEL_BUILD, env: c_board_env)
+    run_esp32(log, out, File.join(EXAMPLES, 'c', 'expected.txt'))
+  end
 
-    File.join(cmake, 'multicore_example.uf2')
+  check "examples:rp2040:#{name}" do |log|
+    link_rp2040(log, build_board('rp2040', 'rp2040', name, gems: example_kernels))
+  end
+
+  check "examples:c:rp2040:#{name}" do |log|
+    link_rp2040(log, build_board('rp2040', 'rp2040-c', name, app: File.join(EXAMPLES, 'c', 'app.rb'), gems: C_GEM, files: KERNEL_BUILD, env: c_board_env))
+  end
+end
+
+VMS.each do |name, bin|
+  check("examples:c:posix:#{name}") { run_c_posix("multicore-c-#{name}", name, %w[c c/task]) }
+
+  check "test:mixed:#{name}" do |log|
+    vm_gem = spinel_vm_gem(log)
+    run_c_posix("multicore-mixed-#{name}", name, %w[c c/task spinel], gems: { **C_GEM, 'picoruby-calc' => vm_gem }, files: [EXAMPLE_KERNEL],
+                                                                      env: { 'SPINEL_KERNEL' => "#{EXAMPLE_KERNEL}:#{SPINEL_ENTRIES.join(',')}", **spinel_env(vm_gem) })
+  end
+
+  check "examples:macos:#{name}" do |log|
+    dir = File.join(EXAMPLES, 'macos')
+    lib = once(:ocr) do
+      made = File.join(BUILD, 'macos', 'libocr.a')
+      FileUtils.mkdir_p(File.dirname(made))
+      run log, 'xcrun', 'swiftc', '-O', '-parse-as-library', '-emit-library', '-static', '-module-name', 'Ocr', File.join(dir, 'ocr.swift'), '-o', made
+      made
+    end
+    built = vm("multicore-macos-#{name}", 'examples/macos/build_config.rb', gems: { 'picoruby-ocr' => dir }, files: [*KERNEL_BUILD, File.join(dir, 'ocr.swift')],
+                                                                            env: { 'PICORB_VM' => name, 'OCR_LIB' => lib, **c_env })
+    built.build(built.bin(bin))
+    output = IO.popen([built.bin(bin), 'app.rb'], chdir: dir, err: [:child, :out], &:read)
+    compare(output.dup.force_encoding('UTF-8'), File.join(dir, 'expected.txt'))
   end
 end
 

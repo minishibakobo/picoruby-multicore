@@ -78,5 +78,13 @@ main(void)
   call("not an array", "add", not_array, sizeof not_array);
   printf("negative %d %d\n", kernel("add")->call(add, -1, out, sizeof out), kernel("add")->call(add, sizeof add, out, -1));
   printf("nospace %d\n", kernel("greet")->call(greet, sizeof greet, out, 3));
+  for (k = multicore_kernels; k->name; k++) {
+    if (!k->task) continue;
+    intptr_t wait = 0;
+    int raised = k->task->step(&wait);
+    printf("task %s core %d priority %d stack %u psram %d: %d %d\n", k->name, k->task->core, k->task->priority,
+           (unsigned)k->task->stack_bytes, k->task->stack_in_psram, raised, (int)wait);
+    if (k->task->step(&wait)) printf("task %s raised %s\n", k->name, k->error_message());
+  }
   return 0;
 }
